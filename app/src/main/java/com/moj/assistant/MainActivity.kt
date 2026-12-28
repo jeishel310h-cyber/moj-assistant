@@ -123,28 +123,28 @@ class MainActivity : Activity(), RecognitionListener {
         val panel = LinearLayout(this)
         panel.gravity = Gravity.CENTER
         panel.background = solid("#99101634", 34)
-        panel.setPadding(dp(8), dp(20), dp(8), dp(20))
+        panel.setPadding(dp(14), dp(10), dp(14), dp(10))
 
-        sound = button(14f) {
+        sound = button(12f) {
             muted = !muted
             if (muted) tts?.stop()
             if (muted) pause(false)
             refresh()
         }
-        power = button(20f) {
+        power = button(16f) {
             on = !on
             if (on) listen() else stopListening()
             refresh()
         }
-        eye = button(14f) { nextCamera() }
-        panel.addView(sound, LinearLayout.LayoutParams(0, dp(68), 1f))
-        val middle = LinearLayout.LayoutParams(dp(104), dp(104))
+        eye = button(12f) { nextCamera() }
+        panel.addView(sound, LinearLayout.LayoutParams(dp(76), dp(60)))
+        val middle = LinearLayout.LayoutParams(dp(84), dp(84))
         middle.marginStart = dp(12)
         middle.marginEnd = dp(12)
         panel.addView(power, middle)
-        panel.addView(eye, LinearLayout.LayoutParams(0, dp(68), 1f))
+        panel.addView(eye, LinearLayout.LayoutParams(dp(76), dp(60)))
 
-        val params = LinearLayout.LayoutParams(-1, -2)
+        val params = LinearLayout.LayoutParams(-2, -2)
         params.topMargin = dp(16)
         column.addView(panel, params)
         root.addView(column)
@@ -166,12 +166,12 @@ class MainActivity : Activity(), RecognitionListener {
         power.text = if (on) "\u23fb\n\u0642\u0637\u0639" else "\u23fb\n\u0648\u0635\u0644"
         power.background = if (on) round(intArrayOf(Color.parseColor("#FF7A8A"), Color.parseColor("#D61F55")), 36)
         else round(intArrayOf(Color.parseColor("#22B98A"), Color.parseColor("#0B6B62")), 36)
-        sound.text = if (muted) "\u0635\u062f\u0627 \u0628\u0633\u062a\u0647" else "\u0635\u062f\u0627 \u0628\u0627\u0632"
+        sound.text = if (muted) "\u0635\u062f\u0627\n\u0628\u0633\u062a\u0647" else "\u0635\u062f\u0627\n\u0628\u0627\u0632"
         sound.background = solid(if (muted) "#8A2F45" else "#1B2A5E", 22)
         eye.text = when (cameraMode) {
-            1 -> "\u062f\u0648\u0631\u0628\u06cc\u0646 \u0639\u0642\u0628"
-            2 -> "\u062f\u0648\u0631\u0628\u06cc\u0646 \u062c\u0644\u0648"
-            else -> "\u062f\u0648\u0631\u0628\u06cc\u0646 \u062e\u0627\u0645\u0648\u0634"
+            1 -> "\u062f\u0648\u0631\u0628\u06cc\u0646\n\u0639\u0642\u0628"
+            2 -> "\u062f\u0648\u0631\u0628\u06cc\u0646\n\u062c\u0644\u0648"
+            else -> "\u062f\u0648\u0631\u0628\u06cc\u0646\n\u062e\u0627\u0645\u0648\u0634"
         }
         eye.background = solid(if (cameraMode == 0) "#1B2A5E" else "#0D6E78", 22)
         water.active = on && service != null
