@@ -1,0 +1,59 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+      - name: Signing key
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Debug"
+      - name: Persian speech model
+        shell: bash
+        run: |
+          {
+          set -ex
+          curl -fL --retry 3 -o fa.zip https://alphacephei.com/vosk/models/vosk-model-small-fa-0.5.zip
+          unzip -q fa.zip
+          mkdir -p app/src/main/assets
+          mv vosk-model-small-fa-0.5 app/src/main/assets/model
+          } 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Build
+        shell: bash
+        run: gradle :app:assembleDebug --stacktrace 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Moj.apk
+          gh release create "build-${{ github.run_number }}" Moj.apk --title "Moj ${{ github.run_number }}" --notes APK --latest
+      - name: Report
+        if: always()
+        env:
+          STATUS: ${{ job.status }}
+        run: |
+          git config user.name build
+          git config user.email build@users.noreply.github.com
+          git checkout --orphan build-log
+          git rm -rfq --cached .
+          { echo "status=$STATUS run=${{ github.run_number }}"; grep -E "^e:|error:|FAILED|went wrong" -A3 "$RUNNER_TEMP/build.log" | head -n 60; tail -n 40 "$RUNNER_TEMP/build.log"; } > report.txt || true
+          git add -f report.txt
+          git commit -qm report
+          git push -f origin build-log
