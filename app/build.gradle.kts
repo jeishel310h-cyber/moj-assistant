@@ -11,8 +11,8 @@ android {
         applicationId = "com.moj.assistant"
         minSdk = 29
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -30,6 +30,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            excludes += listOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
+        }
+    }
 }
 
 // app/icon/ may hold the owner's own icon picture; without one the drawn icon is used
@@ -46,7 +52,35 @@ if (picture != null) {
 }
 android.sourceSets.getByName("main").res.srcDir(iconOut)
 
+// the Persian male voice and its engine are downloaded while the app is being built
+val voiceDir = layout.buildDirectory.dir("voice").get().asFile.apply { mkdirs() }
+val releases = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+fun tool(vararg command: String) {
+    check(ProcessBuilder(*command).directory(voiceDir).inheritIO().start().waitFor() == 0) { command.joinToString(" ") }
+}
+val engineFile = File(voiceDir, "sherpa.aar")
+if (!engineFile.exists()) {
+    tool("curl", "-fsSL", "--retry", "3", "-o", "sherpa.tmp", "$releases/v1.12.15/sherpa-onnx-1.12.15.aar")
+    File(voiceDir, "sherpa.tmp").renameTo(engineFile)
+}
+val voiceName = "vits-piper-fa_IR-amir-medium-int8"
+val voiceAssets = File(voiceDir, "assets/voice")
+if (!File(voiceAssets, "model.onnx").exists()) {
+    tool("curl", "-fsSL", "--retry", "3", "-o", "voice.tar.bz2", "$releases/tts-models/$voiceName.tar.bz2")
+    tool("tar", "-xjf", "voice.tar.bz2")
+    val source = File(voiceDir, voiceName)
+    File(source, "tokens.txt").copyTo(File(voiceAssets, "tokens.txt"), true)
+    // only the parts of espeak that Persian and English need
+    for (name in listOf("phontab", "phondata", "phonindex", "intonations", "fa_dict", "en_dict", "lang", "voices")) {
+        val part = File(source, "espeak-ng-data/$name")
+        if (part.exists()) part.copyRecursively(File(voiceAssets, "espeak-ng-data/$name"), true)
+    }
+    File(source, "fa_IR-amir-medium.onnx").copyTo(File(voiceAssets, "model.onnx"), true)
+}
+android.sourceSets.getByName("main").assets.srcDir(File(voiceDir, "assets"))
+
 dependencies {
+    implementation(files(engineFile))
     implementation("net.java.dev.jna:jna:5.13.0@aar")
     implementation("com.alphacephei:vosk-android:0.3.47@aar")
 }
