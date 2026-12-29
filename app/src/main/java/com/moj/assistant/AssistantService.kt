@@ -22,8 +22,6 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.AlarmClock
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -34,7 +32,6 @@ import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
 import java.io.File
 import java.util.Calendar
-import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.math.abs
 
@@ -62,8 +59,11 @@ class AssistantService : Service(), RecognitionListener {
     private var model: Model? = null
     private var speech: SpeechService? = null
     private var recognizer: Recognizer? = null
-    private var tts: TextToSpeech? = null
-    private var canSpeak = false
+    private var voice: VoiceBox? = null
+    private val quick = Handler(Looper.getMainLooper())
+    private var partial = ""
+    private var lastDone = ""
+    private var lastDoneAt = 0L
     private var tab: SideTab? = null
     private var destroyed = false
 
@@ -73,7 +73,7 @@ class AssistantService : Service(), RecognitionListener {
         super.onCreate()
         instance = this
         foreground()
-        setupVoice()
+        voice = VoiceBox(this)
         loadModel()
     }
 
@@ -113,7 +113,7 @@ class AssistantService : Service(), RecognitionListener {
     fun toggleMute() {
         muted = !muted
         if (muted) {
-            tts?.stop()
+            voice?.stop()
             speech?.setPause(false)
         }
         changed()
@@ -242,18 +242,45 @@ class AssistantService : Service(), RecognitionListener {
 
     override fun onPartialResult(hypothesis: String?) {
         val words = JSONObject(hypothesis ?: return).optString("partial")
-        if (words.isNotBlank()) {
-            heard = words
-            changed()
-        }
+        if (words.isBlank() || words == partial) return
+        partial = words
+        heard = words
+        changed()
+        quick.removeCallbacksAndMessages(null)
+        // a finished command is done right away, without waiting for silence
+        if (isShortCommand(words)) quick.postDelayed({
+            run(words)
+            speech?.reset()
+        }, 550)
     }
 
     override fun onResult(hypothesis: String?) {
         val words = JSONObject(hypothesis ?: return).optString("text")
+        quick.removeCallbacksAndMessages(null)
+        partial = ""
         if (words.isBlank()) return
         heard = words
-        handle(words)
+        run(words)
         changed()
+    }
+
+    private fun isShortCommand(words: String): Boolean {
+        val t = ScreenService.clean(words)
+        if (t.startsWith("بنویس") || t.startsWith("تایپ")) return false
+        return listOf(
+            "باز کن", "واز کن", "وا کن", "ببند", "برو پایین", "برو بالا", "برگرد", "بفرست",
+            "تماس بگیر", "زنگ بزن", "صفحه اصلی", "لایک کن", "خاموش کن", "روشن کن"
+        ).any { t.endsWith(it) }
+    }
+
+    private fun run(words: String) {
+        // the same sentence can arrive twice: once early and once at the end
+        val now = System.currentTimeMillis()
+        if (words == lastDone && now - lastDoneAt < 2500) return
+        lastDone = words
+        lastDoneAt = now
+        partial = ""
+        handle(words)
     }
 
     override fun onFinalResult(hypothesis: String?) {}
@@ -264,36 +291,6 @@ class AssistantService : Service(), RecognitionListener {
         changed()
     }
 
-    // uses the first installed speech engine that can speak Persian
-    private fun setupVoice(engine: String? = null, others: MutableList<String>? = null) {
-        var created: TextToSpeech? = null
-        val ready = TextToSpeech.OnInitListener { code ->
-            mainExecutor.execute {
-                val voice = created
-                if (destroyed || voice == null) return@execute
-                val result = if (code == TextToSpeech.SUCCESS) voice.setLanguage(Locale("fa", "IR"))
-                else TextToSpeech.LANG_NOT_SUPPORTED
-                if (result >= TextToSpeech.LANG_AVAILABLE) {
-                    canSpeak = true
-                    voice.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(id: String?) {}
-                        override fun onDone(id: String?) = mainExecutor.execute { speech?.setPause(false) }
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(id: String?) = mainExecutor.execute { speech?.setPause(false) }
-                    })
-                } else {
-                    val next = others ?: voice.engines.map { it.name }.filter { it != voice.defaultEngine }.toMutableList()
-                    if (next.isNotEmpty()) {
-                        voice.shutdown()
-                        setupVoice(next.removeAt(0), next)
-                    }
-                }
-            }
-        }
-        created = if (engine == null) TextToSpeech(this, ready) else TextToSpeech(this, ready, engine)
-        tts = created
-    }
-
     private fun answer(words: String) {
         said = words
         if (!appVisible) ScreenService.instance?.let { if (words != "نوشتم" && words != "فرستادم") it.show(words) }
@@ -302,10 +299,12 @@ class AssistantService : Service(), RecognitionListener {
     }
 
     private fun speak(words: String) {
-        if (canSpeak && !muted) {
-            // do not listen to our own voice
-            speech?.setPause(true)
-            tts?.speak(words, TextToSpeech.QUEUE_FLUSH, null, "answer")
+        if (muted) return
+        // do not listen to our own voice
+        speech?.setPause(true)
+        voice?.speak(words) {
+            speech?.reset()
+            speech?.setPause(false)
         }
     }
 
@@ -360,6 +359,12 @@ class AssistantService : Service(), RecognitionListener {
                 openApp(1)
                 answer("دوربین عقب")
             }
+            has("سلام") && tokens.size <= 3 -> answer("سلام داداش، در خدمتم")
+            has("چند تا برنامه", "چند برنامه", "تعداد برنامه", "تعداد اپ", "چند تا اپ") ->
+                answer("${installedApps().size} برنامه روی گوشی داری")
+            has("لیست برنامه", "برنامه هامو بگو", "اسم برنامه") ->
+                answer(installedApps().take(25).joinToString("، ") { it.second })
+            has("فیلتر", "وی پی ان") -> openByName("فیلتر")
             has("باتری", "شارژ") -> {
                 val manager = getSystemService(BATTERY_SERVICE) as BatteryManager
                 val percent = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
@@ -407,6 +412,7 @@ class AssistantService : Service(), RecognitionListener {
         listOf("آهنگ", "موزیک") to listOf("music", "موسیقی"),
         listOf("فایل") to listOf("fileexplorer", "filemanager", "documentsui", "فایل"),
         listOf("بازار") to listOf("farsitel", "بازار"),
+        listOf("فیلتر") to listOf("v2ray", "vpn", "hiddify", "psiphon", "فیلتر"),
         listOf("نقشه", "نشان") to listOf("neshan", "balad", "maps", "نشان", "بلد")
     )
 
@@ -429,12 +435,17 @@ class AssistantService : Service(), RecognitionListener {
         return row[b.length]
     }
 
-    /** Looks at the apps installed right now, so new apps are found too. */
-    private fun openByName(t: String) {
+    /** The apps installed right now as (package, name), so new apps are found too. */
+    private fun installedApps(): List<Pair<String, String>> {
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = packageManager.queryIntentActivities(launcher, 0)
+        return packageManager.queryIntentActivities(launcher, 0)
             .filter { it.activityInfo.packageName != packageName }
-            .map { Triple(it.activityInfo.packageName, ScreenService.clean(it.loadLabel(packageManager).toString()), it) }
+            .map { it.activityInfo.packageName to ScreenService.clean(it.loadLabel(packageManager).toString()) }
+            .distinctBy { it.first }
+    }
+
+    private fun openByName(t: String) {
+        val apps = installedApps()
         var rest = " $t "
         val alias = aliases.firstOrNull { entry -> entry.first.any { t.contains(it) } }
         val words = t.split(" ").filter { it.isNotBlank() && it !in filler }
@@ -524,7 +535,7 @@ class AssistantService : Service(), RecognitionListener {
             } catch (e: Exception) {
                 answer("$name باز نشد")
             }
-        }, if (screen == null) 0L else 650L)
+        }, if (screen == null) 0L else 200L)
         said = "$name را باز می‌کنم"
         speak(said)
         changed()
@@ -535,7 +546,8 @@ class AssistantService : Service(), RecognitionListener {
         on = false
         updateTab()
         stopListening()
-        tts?.shutdown()
+        quick.removeCallbacksAndMessages(null)
+        voice?.close()
         model?.close()
         instance = null
         changed()
