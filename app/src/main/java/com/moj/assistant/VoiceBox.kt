@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
@@ -17,6 +18,8 @@ import java.util.concurrent.Executors
 /** A Persian male voice that runs inside the app, without internet. */
 class VoiceBox(private val context: Context, private val failed: (String) -> Unit) {
     private val worker = Executors.newSingleThreadExecutor()
+    // playing has its own thread, so the next sentence is made while this one is heard
+    private val player = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var engine: OfflineTts? = null
     @Volatile private var turn = 0
@@ -88,15 +91,24 @@ class VoiceBox(private val context: Context, private val failed: (String) -> Uni
     fun speak(words: String, after: () -> Unit) {
         val mine = ++turn
         worker.execute {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             try {
-                if (mine == turn) {
-                    val audio = make(words)
-                    if (audio != null && mine == turn) play(audio.first, audio.second, mine)
+                // sentence by sentence, so the first one is heard without waiting for the rest
+                for (part in words.split(Regex("(?<=[.!?؟؛،:])\\s+|\\n")).map { it.trim() }.filter { it.length > 1 }) {
+                    if (mine != turn) break
+                    val audio = make(part) ?: break
+                    player.execute {
+                        try {
+                            if (mine == turn) play(audio.first, audio.second, mine)
+                        } catch (e: Throwable) {
+                            report("صدا پخش نشد: ${e.message?.take(80)}")
+                        }
+                    }
                 }
             } catch (e: Throwable) {
-                report("صدا پخش نشد: ${e.message?.take(80)}")
+                report("صدا ساخته نشد: ${e.message?.take(80)}")
             }
-            main.post { if (mine == turn) after() }
+            player.execute { main.post { if (mine == turn) after() } }
         }
     }
 
@@ -106,8 +118,12 @@ class VoiceBox(private val context: Context, private val failed: (String) -> Uni
         if (manager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
             return report("صدای مدیای گوشی صفر است، زیادش کن")
         }
-        val pcm = ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }
         val smallest = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val buffer = maxOf(smallest, rate)
+        // silence fills up a very short word, otherwise the buffer never starts playing
+        val pcm = ShortArray(maxOf(samples.size, buffer / 2)) {
+            if (it < samples.size) (samples[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() else 0
+        }
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -122,7 +138,7 @@ class VoiceBox(private val context: Context, private val failed: (String) -> Uni
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(maxOf(smallest, rate))
+            .setBufferSizeInBytes(buffer)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         try {
@@ -146,6 +162,8 @@ class VoiceBox(private val context: Context, private val failed: (String) -> Uni
         worker.execute {
             engine?.release()
             engine = null
+            // only now, a sentence still being made may need the player
+            player.shutdown()
         }
         worker.shutdown()
     }
