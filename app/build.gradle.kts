@@ -11,8 +11,8 @@ android {
         applicationId = "com.moj.assistant"
         minSdk = 29
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.7"
+        versionCode = 9
+        versionName = "0.9"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -63,8 +63,8 @@ if (!engineFile.exists()) {
     tool("curl", "-fsSL", "--retry", "3", "-o", "sherpa.tmp", "$releases/v1.12.15/sherpa-onnx-1.12.15.aar")
     File(voiceDir, "sherpa.tmp").renameTo(engineFile)
 }
-// an app/slim file makes a small update that reuses the voice files already on the phone
-if (file("slim").exists()) {
+// "on" in app/slim makes a small update that reuses the voice files already on the phone
+if (file("slim").let { it.exists() && it.readText().trim() == "on" }) {
     android.sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
 } else {
     val voiceName = "vits-piper-fa_IR-amir-medium-int8"
