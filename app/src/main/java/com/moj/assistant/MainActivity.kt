@@ -137,7 +137,7 @@ class MainActivity : Activity() {
         chip("مغز") { brainDialog() }
         column.addView(chips)
         val version = text(13f, Color.parseColor("#9FE8FF"))
-        version.text = "Baby AI 0.11"
+        version.text = "Baby AI 0.12"
         column.addView(version)
 
         water = WaterView(this)
