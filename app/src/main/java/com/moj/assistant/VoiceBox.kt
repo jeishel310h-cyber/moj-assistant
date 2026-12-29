@@ -19,6 +19,8 @@ class VoiceBox(private val context: Context, private val failed: () -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private var engine: OfflineTts? = null
     @Volatile private var turn = 0
+    // sentences already made are kept, so they play at once the next time
+    private val ready = HashMap<String, Pair<FloatArray, Int>>()
 
     init {
         worker.execute {
@@ -38,15 +40,23 @@ class VoiceBox(private val context: Context, private val failed: () -> Unit) {
                 val config = OfflineTtsConfig().apply {
                     model = OfflineTtsModelConfig().apply {
                         this.vits = vits
-                        numThreads = 4
+                        numThreads = 2
                     }
                 }
                 engine = OfflineTts(null, config)
+                for (words in listOf("باشه", "بستم", "متوجه نشدم")) make(words)
             } catch (e: Throwable) {
                 engine = null
                 main.post { failed() }
             }
         }
+    }
+
+    private fun make(words: String): Pair<FloatArray, Int>? {
+        ready[words]?.let { return it }
+        val audio = engine?.generate(words, 0, 1.0f) ?: return null
+        if (ready.size > 60) ready.clear()
+        return (audio.samples to audio.sampleRate).also { ready[words] = it }
     }
 
     private fun copy(path: String, target: File) {
@@ -69,10 +79,9 @@ class VoiceBox(private val context: Context, private val failed: () -> Unit) {
         val mine = ++turn
         worker.execute {
             try {
-                val voice = engine
-                if (voice != null && mine == turn) {
-                    val audio = voice.generate(words, 0, 1.0f)
-                    if (mine == turn) play(audio.samples, audio.sampleRate, mine)
+                if (mine == turn) {
+                    val audio = make(words)
+                    if (audio != null && mine == turn) play(audio.first, audio.second, mine)
                 }
             } catch (e: Throwable) {
             }
