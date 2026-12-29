@@ -3,6 +3,7 @@ package com.moj.assistant
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DownloadManager
 import android.net.Uri
 import android.os.Build
 import android.content.Intent
@@ -21,6 +22,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var camera: CameraPreview
@@ -132,9 +134,10 @@ class MainActivity : Activity() {
             chips.addView(view, params)
         }
         chip("کنترل صفحه") { screenDialog() }
+        chip("مغز") { brainDialog() }
         column.addView(chips)
         val version = text(13f, Color.parseColor("#9FE8FF"))
-        version.text = "Baby AI 0.10"
+        version.text = "Baby AI 0.11"
         column.addView(version)
 
         water = WaterView(this)
@@ -282,6 +285,50 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("بعداً", null)
             .show()
+    }
+
+    private fun brainDialog() {
+        val dialog = AlertDialog.Builder(this).setTitle("مغز آفلاین")
+        if (!Brain.enoughRam(this)) {
+            dialog.setMessage("رم این گوشی کمتر از ۶ گیگ است و مغز روی آن اجرا نمی‌شود.")
+                .setPositiveButton("باشه", null).show()
+            return
+        }
+        if (Brain.ready(this)) {
+            dialog.setMessage("مغز نصب است و بدون اینترنت کار می‌کند.").setPositiveButton("باشه", null).show()
+            return
+        }
+        val (state, percent) = Brain.download(this)
+        if (state == DownloadManager.STATUS_RUNNING || state == DownloadManager.STATUS_PENDING ||
+            state == DownloadManager.STATUS_PAUSED
+        ) {
+            val waiting = if (state == DownloadManager.STATUS_PAUSED) " (منتظر اینترنت)" else ""
+            dialog.setMessage("در حال دانلود: $percent درصد$waiting")
+                .setPositiveButton("باشه", null)
+                .setNegativeButton("لغو دانلود") { _, _ -> Brain.cancelDownload(this) }
+                .show()
+            return
+        }
+        val failed = if (state == DownloadManager.STATUS_FAILED) "دانلود قبلی ناموفق بود.\n\n" else ""
+        dialog.setMessage(failed + "یک بار حدود ۲٫۶ گیگ اینترنت مصرف می‌شود. بعدش بدون اینترنت کار می‌کند.")
+            .setPositiveButton("دانلود") { _, _ -> Brain.startDownload(this) }
+            .setNeutralButton("فایلش را دارم") { _, _ ->
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                startActivityForResult(pick, 3)
+            }
+            .setNegativeButton("بعداً", null)
+            .show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val file = data?.data
+        if (requestCode != 3 || resultCode != RESULT_OK || file == null) return
+        Toast.makeText(this, "در حال کپی کردن مغز…", Toast.LENGTH_LONG).show()
+        Brain.import(this, file) { good ->
+            val message = if (good) "مغز نصب شد" else "این فایل مغز نیست یا کامل نیست"
+            Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun screenDialog() {
