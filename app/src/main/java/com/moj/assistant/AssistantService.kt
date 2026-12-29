@@ -163,6 +163,7 @@ class AssistantService : Service(), RecognitionListener {
 
     fun toggleOn() {
         on = !on
+        if (!on) telegram.cancel()
         if (on) listen() else stopListening()
         status = if (on) "دارم گوش می‌دم…" else "Baby AI خاموش است"
         updateTab()
@@ -322,7 +323,7 @@ class AssistantService : Service(), RecognitionListener {
         changed()
         quick.removeCallbacksAndMessages(null)
         // a finished command is done right away, without waiting for silence
-        if (isShortCommand(words)) quick.postDelayed({
+        if (!telegram.listening && isShortCommand(words)) quick.postDelayed({
             run(words)
             speech?.reset()
         }, 450)
@@ -397,6 +398,8 @@ class AssistantService : Service(), RecognitionListener {
             Handler(Looper.getMainLooper()).postDelayed({ tone.release() }, 200)
         } catch (e: RuntimeException) {
         }
+
+        if (telegram.hear(t) { telegramApp() }) return
 
         val typed = listOf("بنویس", "تایپ کن").firstOrNull { t.startsWith("$it ") }
         when {
@@ -477,6 +480,15 @@ class AssistantService : Service(), RecognitionListener {
                 if (app != null) openByName(app) else think(raw)
             }
         }
+    }
+
+    private val telegram = TelegramTask { answer(it) }
+
+    private fun telegramApp(): String? {
+        val apps = installedApps()
+        return (apps.firstOrNull { it.first == "org.telegram.messenger" }
+            ?: apps.firstOrNull { it.first.startsWith("org.telegram") }
+            ?: apps.firstOrNull { it.second == "telegram" || it.second == "تلگرام" })?.first
     }
 
     private fun screen(action: (ScreenService) -> Unit) {
@@ -704,6 +716,7 @@ class AssistantService : Service(), RecognitionListener {
 
     override fun onDestroy() {
         destroyed = true
+        telegram.cancel()
         unregisterReceiver(installs)
         quickInstall.removeCallbacksAndMessages(null)
         on = false
