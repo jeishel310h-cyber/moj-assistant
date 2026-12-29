@@ -70,7 +70,7 @@ class ScreenService : AccessibilityService() {
 
     // ---------- finding things ----------
 
-    private fun nodes(): List<AccessibilityNodeInfo> {
+    fun nodes(): List<AccessibilityNodeInfo> {
         val found = ArrayList<AccessibilityNodeInfo>()
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 40 || found.size > 600) return
@@ -95,6 +95,26 @@ class ScreenService : AccessibilityService() {
                 stroke(box.exactCenterX(), box.exactCenterY(), box.exactCenterX(), box.exactCenterY(), 60)
             }
         }, 700)
+    }
+
+    /** Presses one thing at once, for tasks that have several steps. */
+    fun click(node: AccessibilityNodeInfo) {
+        val box = Rect()
+        node.getBoundsInScreen(box)
+        show("", box.exactCenterX(), box.exactCenterY())
+        var target: AccessibilityNodeInfo? = node
+        while (target != null && !target.isClickable) target = target.parent
+        if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) {
+            stroke(box.exactCenterX(), box.exactCenterY(), box.exactCenterX(), box.exactCenterY(), 60)
+        }
+    }
+
+    /** Replaces whatever is in a text field. */
+    fun put(field: AccessibilityNodeInfo, text: String) {
+        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle()
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     /** Presses the first visible thing whose label contains one of the names. */
