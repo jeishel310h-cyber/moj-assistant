@@ -137,7 +137,7 @@ class MainActivity : Activity() {
         chip("مغز") { brainDialog() }
         column.addView(chips)
         val version = text(13f, Color.parseColor("#9FE8FF"))
-        version.text = "Baby AI 0.13"
+        version.text = "Baby AI 0.14"
         column.addView(version)
 
         water = WaterView(this)
@@ -298,21 +298,25 @@ class MainActivity : Activity() {
         if (state == DownloadManager.STATUS_RUNNING || state == DownloadManager.STATUS_PENDING ||
             state == DownloadManager.STATUS_PAUSED
         ) return downloadSheet(sheet)
-        val strong = Brain.strongRam(this)
-        val light = Brain.installed(this, Brain.Kind.LIGHT)
-        val big = strong && Brain.installed(this, Brain.Kind.STRONG)
         if (state == DownloadManager.STATUS_FAILED) sheet.text("دانلود قبلی ناموفق بود.")
-        if (light || big) sheet.text("مغز نصب است (۱۰۰٪) و بدون اینترنت کار می‌کند.")
-        else sheet.text("یک بار دانلود می‌شود و بعدش بدون اینترنت کار می‌کند.")
-        if (strong && !big) sheet.button("دانلود مغز قوی (${Brain.Kind.STRONG.size} گیگ)") {
-            Brain.startDownload(this, Brain.Kind.STRONG)
-            brainDialog()
+        val active = Brain.best(this)
+        var missing = false
+        if (active == null) sheet.text("یک بار دانلود می‌شود و بعدش بدون اینترنت کار می‌کند.")
+        else sheet.text("مغز ${active.title} فعال است و بدون اینترنت کار می‌کند.")
+        for (kind in Brain.Kind.values()) {
+            if (kind == Brain.Kind.STRONG && !Brain.strongRam(this)) continue
+            if (!Brain.installed(this, kind)) {
+                missing = true
+                sheet.button("دانلود ${kind.title} (${kind.size} گیگ)") {
+                    Brain.startDownload(this, kind)
+                    brainDialog()
+                }
+            } else if (kind != active) sheet.button("استفاده از ${kind.title}") {
+                Brain.choose(this, kind)
+                brainDialog()
+            }
         }
-        if (!light && !big) sheet.button("دانلود مغز سبک (${Brain.Kind.LIGHT.size} گیگ)") {
-            Brain.startDownload(this, Brain.Kind.LIGHT)
-            brainDialog()
-        }
-        if (!light && !big || strong && !big) sheet.button("فایلش را دارم", "#99101634") {
+        if (missing) sheet.button("فایلش را دارم", "#99101634") {
             val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
             startActivityForResult(pick, 3)
         }
