@@ -2,17 +2,18 @@ package com.moj.assistant
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.net.Uri
+import android.os.Build
+import android.text.InputType
+import android.widget.EditText
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraCharacteristics
-import android.os.BatteryManager
 import android.os.Bundle
-import android.provider.AlarmClock
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -20,17 +21,8 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import org.json.JSONObject
-import org.vosk.Model
-import org.vosk.Recognizer
-import org.vosk.android.RecognitionListener
-import org.vosk.android.SpeechService
-import java.io.File
-import java.util.Calendar
-import java.util.Locale
-import kotlin.concurrent.thread
 
-class MainActivity : Activity(), RecognitionListener {
+class MainActivity : Activity() {
     private lateinit var camera: CameraPreview
     private lateinit var water: WaterView
     private lateinit var status: TextView
@@ -40,26 +32,36 @@ class MainActivity : Activity(), RecognitionListener {
     private lateinit var sound: Button
     private lateinit var eye: Button
 
-    private var model: Model? = null
-    private var service: SpeechService? = null
-    private var recognizer: Recognizer? = null
-    private var tts: TextToSpeech? = null
-    private var canSpeak = false
-    private var on = true
-    private var muted = false
     private var cameraMode = 0
-    private var visibleNow = false
+    private var askedOverlay = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         build()
-        setupVoice()
-        loadModel()
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        val needed = mutableListOf<String>()
+        if (!hasMic()) needed.add(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), 1)
+        readIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readIntent(intent)
+    }
+
+    private fun readIntent(intent: Intent) {
+        val mode = intent.getIntExtra(AssistantService.CAMERA_MODE, -1)
+        if (mode >= 0) {
+            intent.removeExtra(AssistantService.CAMERA_MODE)
+            setCamera(mode)
         }
     }
+
+    private fun hasMic() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
@@ -101,6 +103,11 @@ class MainActivity : Activity(), RecognitionListener {
         title.text = "Baby AI"
         column.addView(title)
 
+        val keyButton = button(12f) { keyDialog() }
+        keyButton.text = "کلید هوش مصنوعی"
+        keyButton.background = solid("#1B2A5E", 18)
+        column.addView(keyButton, LinearLayout.LayoutParams(dp(150), dp(38)))
+
         water = WaterView(this)
         water.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         column.addView(water, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -125,16 +132,10 @@ class MainActivity : Activity(), RecognitionListener {
         panel.background = solid("#99101634", 34)
         panel.setPadding(dp(14), dp(10), dp(14), dp(10))
 
-        sound = button(12f) {
-            muted = !muted
-            if (muted) tts?.stop()
-            if (muted) pause(false)
-            refresh()
-        }
+        sound = button(12f) { AssistantService.instance?.toggleMute() }
         power = button(16f) {
-            on = !on
-            if (on) listen() else stopListening()
-            refresh()
+            val service = AssistantService.instance
+            if (service != null) service.toggleOn() else startAssistant()
         }
         eye = button(12f) { nextCamera() }
         panel.addView(sound, LinearLayout.LayoutParams(dp(76), dp(60)))
@@ -149,7 +150,6 @@ class MainActivity : Activity(), RecognitionListener {
         column.addView(panel, params)
         root.addView(column)
         setContentView(root)
-        status.text = "\u062f\u0631 \u062d\u0627\u0644 \u0622\u0645\u0627\u062f\u0647\u200c\u0634\u062f\u0646\u2026"
         refresh()
     }
 
@@ -163,21 +163,29 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     private fun refresh() {
-        power.text = if (on) "\u23fb\n\u0642\u0637\u0639" else "\u23fb\n\u0648\u0635\u0644"
+        val service = AssistantService.instance
+        val on = service?.on ?: false
+        val muted = service?.muted ?: false
+        power.text = if (on) "⏻\nقطع" else "⏻\nوصل"
         power.background = if (on) round(intArrayOf(Color.parseColor("#FF7A8A"), Color.parseColor("#D61F55")), 36)
         else round(intArrayOf(Color.parseColor("#22B98A"), Color.parseColor("#0B6B62")), 36)
-        sound.text = if (muted) "\u0635\u062f\u0627\n\u0628\u0633\u062a\u0647" else "\u0635\u062f\u0627\n\u0628\u0627\u0632"
+        sound.text = if (muted) "صدا\nبسته" else "صدا\nباز"
         sound.background = solid(if (muted) "#8A2F45" else "#1B2A5E", 22)
+        status.text = service?.status ?: if (hasMic()) "Baby AI خاموش است" else "اجازه‌ی میکروفون را بده"
+        show(you, service?.heard ?: "")
+        show(reply, service?.said ?: "")
+        water.active = service?.listening ?: false
         eye.text = when (cameraMode) {
             1 -> "\u062f\u0648\u0631\u0628\u06cc\u0646\n\u0639\u0642\u0628"
             2 -> "\u062f\u0648\u0631\u0628\u06cc\u0646\n\u062c\u0644\u0648"
             else -> "\u062f\u0648\u0631\u0628\u06cc\u0646\n\u062e\u0627\u0645\u0648\u0634"
         }
         eye.background = solid(if (cameraMode == 0) "#1B2A5E" else "#0D6E78", 22)
-        water.active = on && service != null
-        if (model != null) {
-            status.text = if (on) "\u062f\u0627\u0631\u0645 \u06af\u0648\u0634 \u0645\u06cc\u200c\u062f\u0645\u2026" else "Baby AI \u062e\u0627\u0645\u0648\u0634 \u0627\u0633\u062a"
-        }
+    }
+
+    private fun show(bubble: TextView, words: String) {
+        bubble.text = words
+        bubble.visibility = if (words.isBlank()) View.INVISIBLE else View.VISIBLE
     }
 
     // ---------- camera ----------
@@ -202,200 +210,80 @@ class MainActivity : Activity(), RecognitionListener {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
-        if (requestCode == 1 && granted) listen()
+        if (requestCode == 1 && hasMic()) {
+            startAssistant()
+            askOverlay()
+        }
         if (requestCode == 2) {
-            if (!granted) cameraMode = 0
+            if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) cameraMode = 0
             camera.show(facing())
         }
         refresh()
     }
 
-    // ---------- speech ----------
+    // ---------- assistant service and permissions ----------
 
-    private fun loadModel() {
-        thread {
-            try {
-                val dir = File(filesDir, "model")
-                val done = File(filesDir, "model.ok")
-                if (!done.exists()) {
-                    dir.deleteRecursively()
-                    copyAssets("model", dir)
-                    done.createNewFile()
-                }
-                val loaded = Model(dir.absolutePath)
-                runOnUiThread {
-                    model = loaded
-                    listen()
-                    refresh()
-                }
-            } catch (e: Exception) {
-                runOnUiThread { status.text = "\u0645\u062f\u0644 \u0635\u062f\u0627 \u0628\u0627\u0631\u06af\u0630\u0627\u0631\u06cc \u0646\u0634\u062f" }
+    private fun startAssistant() {
+        if (!hasMic()) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            return
+        }
+        startForegroundService(Intent(this, AssistantService::class.java))
+    }
+
+    private fun askOverlay() {
+        if (askedOverlay || !hasMic() || Settings.canDrawOverlays(this)) return
+        askedOverlay = true
+        AlertDialog.Builder(this)
+            .setMessage("برای اینکه دکمه‌ی کناری بیرون از برنامه بماند، در صفحه‌ی بعد Baby AI را روشن کن.")
+            .setPositiveButton("برو") { _, _ ->
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             }
-        }
+            .setNegativeButton("بعداً", null)
+            .show()
     }
 
-    private fun copyAssets(path: String, target: File) {
-        val children = assets.list(path) ?: emptyArray()
-        if (children.isEmpty()) {
-            target.parentFile?.mkdirs()
-            assets.open(path).use { input -> target.outputStream().use { input.copyTo(it) } }
-        } else {
-            target.mkdirs()
-            for (child in children) copyAssets("$path/$child", File(target, child))
-        }
+    private fun keyDialog() {
+        val input = EditText(this)
+        input.hint = "sk-or-..."
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        input.setText(AiClient.key(this))
+        AlertDialog.Builder(this)
+            .setTitle("کلید OpenRouter")
+            .setView(input)
+            .setPositiveButton("ذخیره") { _, _ -> AiClient.save(this, input.text.toString()) }
+            .setNegativeButton("لغو", null)
+            .show()
     }
 
-    private fun listen() {
-        val loaded = model ?: return
-        if (!on || !visibleNow || service != null) return
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        try {
-            recognizer = Recognizer(loaded, 16000f)
-            service = SpeechService(recognizer, 16000f).also { it.startListening(this) }
-        } catch (e: Exception) {
-            status.text = "\u0645\u06cc\u06a9\u0631\u0648\u0641\u0648\u0646 \u0628\u0627\u0632 \u0646\u0634\u062f"
-        }
-        water.active = on && service != null
+    // ---------- lifecycle: the camera works only while this screen is open ----------
+
+    override fun onStart() {
+        super.onStart()
+        AssistantService.appVisible = true
+        AssistantService.onChange = { refresh() }
+        AssistantService.instance?.updateTab()
     }
-
-    private fun stopListening() {
-        service?.stop()
-        service?.shutdown()
-        service = null
-        recognizer?.close()
-        recognizer = null
-    }
-
-    private fun pause(value: Boolean) {
-        service?.setPause(value)
-    }
-
-    override fun onPartialResult(hypothesis: String?) {
-        val words = JSONObject(hypothesis ?: return).optString("partial")
-        if (words.isNotBlank()) {
-            you.text = words
-            you.visibility = View.VISIBLE
-        }
-    }
-
-    override fun onResult(hypothesis: String?) {
-        val words = JSONObject(hypothesis ?: return).optString("text")
-        if (words.isBlank()) return
-        you.text = words
-        you.visibility = View.VISIBLE
-        handle(words)
-    }
-
-    override fun onFinalResult(hypothesis: String?) {}
-    override fun onError(exception: Exception?) {
-        stopListening()
-        status.text = "\u062e\u0637\u0627\u06cc \u0645\u06cc\u06a9\u0631\u0648\u0641\u0648\u0646"
-    }
-
-    override fun onTimeout() {}
-
-    private fun setupVoice() {
-        tts = TextToSpeech(this) { code ->
-            if (code == TextToSpeech.SUCCESS) {
-                val result = tts?.setLanguage(Locale("fa", "IR")) ?: TextToSpeech.LANG_NOT_SUPPORTED
-                canSpeak = result >= TextToSpeech.LANG_AVAILABLE
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) {}
-                    override fun onDone(id: String?) = runOnUiThread { pause(false) }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(id: String?) = runOnUiThread { pause(false) }
-                })
-            }
-        }
-    }
-
-    private fun answer(words: String) {
-        reply.text = words
-        reply.visibility = View.VISIBLE
-        if (canSpeak && !muted) {
-            // do not listen to our own voice
-            pause(true)
-            tts?.speak(words, TextToSpeech.QUEUE_FLUSH, null, "answer")
-        }
-    }
-
-    // ---------- commands ----------
-
-    private fun handle(raw: String) {
-        val t = raw.replace('\u064a', '\u06cc').replace('\u0643', '\u06a9').replace('\u200c', ' ')
-        fun has(vararg words: String) = words.any { t.contains(it) }
-        val open = has("\u0628\u0627\u0632", "\u0631\u0648\u0634\u0646", "\u0628\u0631\u0648")
-        val close = has("\u0628\u0628\u0646\u062f", "\u062e\u0627\u0645\u0648\u0634", "\u0642\u0637\u0639")
-
-        when {
-            has("\u062f\u0648\u0631\u0628\u06cc\u0646") && close -> {
-                setCamera(0)
-                answer("\u062f\u0648\u0631\u0628\u06cc\u0646 \u0628\u0633\u062a\u0647 \u0634\u062f")
-            }
-            has("\u062c\u0644\u0648", "\u0633\u0644\u0641\u06cc") -> {
-                setCamera(2)
-                answer("\u062f\u0648\u0631\u0628\u06cc\u0646 \u062c\u0644\u0648")
-            }
-            has("\u062f\u0648\u0631\u0628\u06cc\u0646", "\u0639\u0642\u0628") -> {
-                setCamera(1)
-                answer("\u062f\u0648\u0631\u0628\u06cc\u0646 \u0639\u0642\u0628")
-            }
-            has("\u0628\u0627\u062a\u0631\u06cc", "\u0634\u0627\u0631\u0698") -> {
-                val manager = getSystemService(BATTERY_SERVICE) as BatteryManager
-                val percent = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                answer("\u0628\u0627\u062a\u0631\u06cc $percent \u062f\u0631\u0635\u062f \u0627\u0633\u062a")
-            }
-            has("\u0633\u0627\u0639\u062a") && open -> launch(Intent(AlarmClock.ACTION_SHOW_ALARMS), "\u0633\u0627\u0639\u062a")
-            has("\u0633\u0627\u0639\u062a") -> {
-                val now = Calendar.getInstance()
-                val minute = now.get(Calendar.MINUTE).toString().padStart(2, '0')
-                answer("\u0633\u0627\u0639\u062a ${now.get(Calendar.HOUR_OF_DAY)}:$minute \u0627\u0633\u062a")
-            }
-            has("\u062a\u0646\u0638\u06cc\u0645\u0627\u062a") -> launch(Intent(Settings.ACTION_SETTINGS), "\u062a\u0646\u0638\u06cc\u0645\u0627\u062a")
-            has("\u062a\u0644\u06af\u0631\u0627\u0645") -> app("org.telegram.messenger", "\u062a\u0644\u06af\u0631\u0627\u0645")
-            has("\u0627\u06cc\u0646\u0633\u062a\u0627") -> app("com.instagram.android", "\u0627\u06cc\u0646\u0633\u062a\u0627\u06af\u0631\u0627\u0645")
-            has("\u0648\u0627\u062a\u0633") -> app("com.whatsapp", "\u0648\u0627\u062a\u0633\u0627\u067e")
-            has("\u06a9\u0631\u0648\u0645", "\u0645\u0631\u0648\u0631\u06af\u0631") -> app("com.android.chrome", "\u0645\u0631\u0648\u0631\u06af\u0631")
-            has("\u0633\u0644\u0627\u0645") -> answer("\u0633\u0644\u0627\u0645 \u062f\u0627\u062f\u0627\u0634")
-            else -> answer("\u0627\u06cc\u0646 \u062f\u0633\u062a\u0648\u0631 \u0631\u0627 \u0647\u0646\u0648\u0632 \u0628\u0644\u062f \u0646\u06cc\u0633\u062a\u0645")
-        }
-    }
-
-    private fun app(packageName: String, name: String) {
-        val intent = packageManager.getLaunchIntentForPackage(packageName)
-        if (intent == null) answer("$name \u0646\u0635\u0628 \u0646\u06cc\u0633\u062a") else launch(intent, name)
-    }
-
-    private fun launch(intent: Intent, name: String) {
-        try {
-            answer("$name \u0631\u0627 \u0628\u0627\u0632 \u0645\u06cc\u200c\u06a9\u0646\u0645")
-            startActivity(intent)
-        } catch (e: Exception) {
-            answer("$name \u0628\u0627\u0632 \u0646\u0634\u062f")
-        }
-    }
-
-    // ---------- lifecycle: mic and camera work only while the screen is open ----------
 
     override fun onResume() {
         super.onResume()
-        visibleNow = true
-        listen()
+        if (AssistantService.instance == null && hasMic()) startAssistant()
+        askOverlay()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) camera.show(facing())
+        // the service is created a moment after it is started
+        water.post { refresh() }
         refresh()
     }
 
     override fun onPause() {
-        visibleNow = false
-        stopListening()
         camera.close()
         super.onPause()
     }
 
-    override fun onDestroy() {
-        tts?.shutdown()
-        model?.close()
-        super.onDestroy()
+    override fun onStop() {
+        AssistantService.appVisible = false
+        AssistantService.onChange = null
+        AssistantService.instance?.updateTab()
+        super.onStop()
     }
 }
