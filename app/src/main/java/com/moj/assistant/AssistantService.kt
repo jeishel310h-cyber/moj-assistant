@@ -445,13 +445,18 @@ class AssistantService : Service(), RecognitionListener {
                 it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                 answer("بستم")
             }
+            has("سایت") && open -> {
+                val name = tokens.filter { it !in filler && it !in setOf("سایت", "این", "یک") }.joinToString(" ")
+                val url = "https://www.google.com/search?q=" + Uri.encode(name)
+                launch(Intent(Intent.ACTION_VIEW, Uri.parse(if (name.isBlank()) "https://www.google.com" else url)), "مرورگر")
+            }
             has("جستجو کن", "سرچ کن") -> {
                 val query = t.replace("جستجو کن", "").replace("سرچ کن", "").trim()
                 val url = "https://www.google.com/search?q=" + Uri.encode(query)
                 launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "جستجو")
             }
             open -> openByName(t)
-            else -> askAi(raw)
+            else -> unknown()
         }
     }
 
@@ -588,18 +593,11 @@ class AssistantService : Service(), RecognitionListener {
         answer("مخاطبی به اسم $said پیدا نکردم")
     }
 
-    private fun askAi(words: String) {
-        val key = AiClient.key(this)
-        if (key.isBlank()) {
-            answer("برای جواب دادن به این، کلید هوش مصنوعی را در برنامه وارد کن")
-            return
-        }
-        said = "دارم فکر می‌کنم…"
+    // everything stays on the phone: an unknown sentence is never sent anywhere
+    private fun unknown() {
+        if (appVisible) return answer("متوجه نشدم")
+        said = "متوجه نشدم"
         changed()
-        thread {
-            val result = AiClient.ask(key, words)
-            mainExecutor.execute { if (!destroyed && on) answer(result) }
-        }
     }
 
     private fun launch(intent: Intent, name: String) {
@@ -618,7 +616,8 @@ class AssistantService : Service(), RecognitionListener {
             }
         }, if (screen == null) 0L else 200L)
         said = "$name را باز می‌کنم"
-        speak(said)
+        // a short ready-made word, so opening an app is never held back by the voice
+        speak("باشه")
         changed()
     }
 
