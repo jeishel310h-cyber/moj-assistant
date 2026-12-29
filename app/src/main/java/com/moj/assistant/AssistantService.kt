@@ -16,6 +16,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.net.Uri
+import android.provider.ContactsContract
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
@@ -136,7 +137,7 @@ class AssistantService : Service(), RecognitionListener {
         val density = resources.displayMetrics.density
         val view = SideTab(this)
         val params = WindowManager.LayoutParams(
-            (92 * density).toInt(), (46 * density).toInt(),
+            (108 * density).toInt(), (66 * density).toInt(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -172,7 +173,7 @@ class AssistantService : Service(), RecognitionListener {
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (cameraMode != null) intent.putExtra(CAMERA_MODE, cameraMode)
-        startActivity(intent)
+        (ScreenService.instance ?: this).startActivity(intent)
     }
 
     // ---------- speech ----------
@@ -263,30 +264,49 @@ class AssistantService : Service(), RecognitionListener {
         changed()
     }
 
-    private fun setupVoice() {
-        tts = TextToSpeech(this) { code ->
-            if (code == TextToSpeech.SUCCESS) {
-                val result = tts?.setLanguage(Locale("fa", "IR")) ?: TextToSpeech.LANG_NOT_SUPPORTED
-                canSpeak = result >= TextToSpeech.LANG_AVAILABLE
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) {}
-                    override fun onDone(id: String?) = mainExecutor.execute { speech?.setPause(false) }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(id: String?) = mainExecutor.execute { speech?.setPause(false) }
-                })
+    // uses the first installed speech engine that can speak Persian
+    private fun setupVoice(engine: String? = null, others: MutableList<String>? = null) {
+        var created: TextToSpeech? = null
+        val ready = TextToSpeech.OnInitListener { code ->
+            mainExecutor.execute {
+                val voice = created
+                if (destroyed || voice == null) return@execute
+                val result = if (code == TextToSpeech.SUCCESS) voice.setLanguage(Locale("fa", "IR"))
+                else TextToSpeech.LANG_NOT_SUPPORTED
+                if (result >= TextToSpeech.LANG_AVAILABLE) {
+                    canSpeak = true
+                    voice.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {}
+                        override fun onDone(id: String?) = mainExecutor.execute { speech?.setPause(false) }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) = mainExecutor.execute { speech?.setPause(false) }
+                    })
+                } else {
+                    val next = others ?: voice.engines.map { it.name }.filter { it != voice.defaultEngine }.toMutableList()
+                    if (next.isNotEmpty()) {
+                        voice.shutdown()
+                        setupVoice(next.removeAt(0), next)
+                    }
+                }
             }
         }
+        created = if (engine == null) TextToSpeech(this, ready) else TextToSpeech(this, ready, engine)
+        tts = created
     }
 
     private fun answer(words: String) {
         said = words
         if (!appVisible) ScreenService.instance?.let { if (words != "نوشتم" && words != "فرستادم") it.show(words) }
+        speak(words)
+        changed()
+    }
+
+    private fun speak(words: String) {
         if (canSpeak && !muted) {
             // do not listen to our own voice
             speech?.setPause(true)
             tts?.speak(words, TextToSpeech.QUEUE_FLUSH, null, "answer")
         }
-        changed()
     }
 
     // ---------- commands ----------
@@ -296,7 +316,7 @@ class AssistantService : Service(), RecognitionListener {
         val tokens = t.split(" ")
         fun has(vararg words: String) = words.any { t.contains(it) }
         fun word(vararg words: String) = words.any { it in tokens }
-        val open = has("باز", "روشن") || word("برو")
+        val open = has("باز", "روشن", "واز") || word("برو", "وا")
         val close = has("ببند", "خاموش", "قطع")
         ToneGenerator(AudioManager.STREAM_MUSIC, 40).let { tone ->
             tone.startTone(ToneGenerator.TONE_PROP_BEEP, 80)
@@ -326,6 +346,8 @@ class AssistantService : Service(), RecognitionListener {
                 val name = t.replace("بزن روی", "").replace("کلیک کن روی", "").removePrefix("روی ").removeSuffix(" بزن").trim()
                 if (!s.tap(name, name)) answer("$name را روی صفحه پیدا نکردم")
             }
+            has("تماس بگیر", "زنگ بزن", "تماس بگیرید") -> call(t)
+            has("بخش تماس", "تلفن رو باز", "تماس رو باز") -> launch(Intent(Intent.ACTION_DIAL), "تلفن")
             has("دوربین") && close -> {
                 openApp(0)
                 answer("دوربین بسته شد")
@@ -350,6 +372,10 @@ class AssistantService : Service(), RecognitionListener {
                 answer("ساعت ${now.get(Calendar.HOUR_OF_DAY)}:$minute است")
             }
             has("تنظیمات") && open -> launch(Intent(Settings.ACTION_SETTINGS), "تنظیمات")
+            has("ببند") -> screen {
+                it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                answer("بستم")
+            }
             has("جستجو کن", "سرچ کن") -> {
                 val query = t.replace("جستجو کن", "").replace("سرچ کن", "").trim()
                 val url = "https://www.google.com/search?q=" + Uri.encode(query)
@@ -365,20 +391,113 @@ class AssistantService : Service(), RecognitionListener {
         if (service == null) answer("اول کنترل صفحه را از داخل برنامه روشن کن") else action(service)
     }
 
-    private fun openByName(t: String) {
-        val known = listOf(
-            "تلگرام" to "org.telegram.messenger", "اینستا" to "com.instagram.android",
-            "واتس" to "com.whatsapp", "یوتیوب" to "com.google.android.youtube",
-            "کروم" to "com.android.chrome", "مرورگر" to "com.android.chrome"
-        )
-        known.firstOrNull { t.contains(it.first) }?.let { return app(it.second, it.first) }
-        val name = t.split(" ").filter { it !in listOf("باز", "کن", "رو", "را", "برنامه", "روشن", "برو", "تو") }
-            .joinToString(" ")
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val match = packageManager.queryIntentActivities(launcher, 0).firstOrNull {
-            name.isNotBlank() && ScreenService.clean(it.loadLabel(packageManager).toString()).contains(name)
+    // words people say for an app, and pieces of its package name or label
+    private val aliases = listOf(
+        listOf("گالری", "عکس ها") to listOf("gallery", "گالری", "photos"),
+        listOf("تلگرام") to listOf("org.telegram", "challegram", "telegram", "تلگرام"),
+        listOf("روبیکا", "روبی کا") to listOf("rbmain", "resaneh1", "rubika", "روبیکا"),
+        listOf("ایتا", "ایما") to listOf("eitaa", "ایتا"),
+        listOf("اینستا") to listOf("instagram", "اینستاگرام"),
+        listOf("واتس", "واتساپ") to listOf("whatsapp", "واتساپ"),
+        listOf("یوتیوب") to listOf("youtube", "یوتیوب"),
+        listOf("کروم", "مرورگر", "گوگل") to listOf("chrome", "browser", "مرورگر"),
+        listOf("مخاطب") to listOf("contacts", "مخاطب"),
+        listOf("پیامک", "پیام ها") to listOf("mms", "messaging", "پیام"),
+        listOf("ماشین حساب") to listOf("calculator", "ماشین حساب"),
+        listOf("آهنگ", "موزیک") to listOf("music", "موسیقی"),
+        listOf("فایل") to listOf("fileexplorer", "filemanager", "documentsui", "فایل"),
+        listOf("بازار") to listOf("farsitel", "بازار"),
+        listOf("نقشه", "نشان") to listOf("neshan", "balad", "maps", "نشان", "بلد")
+    )
+
+    private val filler = setOf(
+        "باز", "واز", "وا", "کن", "رو", "را", "ما", "مو", "من", "برنامه", "اپ", "برام", "واسم",
+        "برای", "روشن", "برو", "تو", "توی", "داخل", "بخش", "لطفا", "و"
+    )
+
+    private fun distance(a: String, b: String): Int {
+        var row = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val next = IntArray(b.length + 1)
+            next[0] = i
+            for (j in 1..b.length) {
+                val change = row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1
+                next[j] = minOf(change, row[j] + 1, next[j - 1] + 1)
+            }
+            row = next
         }
-        if (match != null) app(match.activityInfo.packageName, name) else askAi(t)
+        return row[b.length]
+    }
+
+    /** Looks at the apps installed right now, so new apps are found too. */
+    private fun openByName(t: String) {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(launcher, 0)
+            .filter { it.activityInfo.packageName != packageName }
+            .map { Triple(it.activityInfo.packageName, ScreenService.clean(it.loadLabel(packageManager).toString()), it) }
+        var rest = " $t "
+        val alias = aliases.firstOrNull { entry -> entry.first.any { t.contains(it) } }
+        val words = t.split(" ").filter { it.isNotBlank() && it !in filler }
+        val name = words.joinToString("")
+        var found = if (alias != null) {
+            alias.second.firstNotNullOfOrNull { hint ->
+                apps.firstOrNull { it.first.lowercase().contains(hint) || it.second.contains(hint) }
+            }
+        } else null
+        if (found != null) {
+            alias?.first?.forEach { rest = rest.replace(Regex("$it\\S*"), " ") }
+        } else if (name.length > 1) {
+            found = apps.firstOrNull { it.second.replace(" ", "") == name }
+                ?: apps.firstOrNull { it.second.replace(" ", "").let { l -> l.length > 2 && (l.contains(name) || name.contains(l)) } }
+                ?: apps.firstOrNull { name.length > 3 && distance(it.second.replace(" ", ""), name) <= 1 }
+            rest = ""
+        }
+        val extra = rest.split(" ").filter { it.isNotBlank() && it !in filler }.joinToString(" ")
+        val app = found
+        if (app != null) {
+            val intent = packageManager.getLaunchIntentForPackage(app.first) ?: return answer("باز نشد")
+            launch(intent, app.second)
+            // "open this person in telegram": press the name once the app is up
+            if (extra.length > 1) Handler(Looper.getMainLooper()).postDelayed({
+                ScreenService.instance?.tap(extra, extra)
+            }, 3500)
+        } else if (name.isNotBlank() && ScreenService.instance?.tap(words.joinToString(" "), words.joinToString(" ")) == true) {
+            answer("باز کردم")
+        } else {
+            answer("${words.joinToString(" ")} را پیدا نکردم")
+        }
+    }
+
+    private fun call(t: String) {
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
+        ) return answer("اول برنامه را باز کن و اجازه‌ی تماس و مخاطبین را بده")
+        val skip = setOf("با", "به", "تماس", "بگیر", "زنگ", "بزن", "برام", "واسم", "تلفن", "رو", "را", "لطفا", "یه", "من")
+        val said = t.split(" ").filter { it.isNotBlank() && it !in skip }.joinToString(" ")
+        if (said.isBlank()) return launch(Intent(Intent.ACTION_DIAL), "تلفن")
+        val contacts = ArrayList<Pair<String, String>>()
+        contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            ), null, null, null
+        )?.use { c ->
+            while (c.moveToNext()) contacts.add((c.getString(0) ?: "") to (c.getString(1) ?: ""))
+        }
+        // "مامانم" also finds "مامان"
+        val tries = listOf(said, said.removeSuffix("م"), said.removeSuffix("ام")).filter { it.length > 1 }.distinct()
+        for (name in tries) {
+            val exact = contacts.filter { ScreenService.clean(it.first) == name }
+            val matches = exact.ifEmpty { contacts.filter { ScreenService.clean(it.first).contains(name) } }
+            val names = matches.map { it.first }.distinct()
+            if (names.size > 1) return answer("چند مخاطب هست: ${names.take(4).joinToString("، ")}. اسم کامل را بگو")
+            if (names.size == 1) {
+                val uri = Uri.fromParts("tel", matches.first().second, null)
+                return launch(Intent(Intent.ACTION_CALL, uri), "تماس با ${names.first()}")
+            }
+        }
+        answer("مخاطبی به اسم $said پیدا نکردم")
     }
 
     private fun askAi(words: String) {
@@ -395,18 +514,20 @@ class AssistantService : Service(), RecognitionListener {
         }
     }
 
-    private fun app(packageName: String, name: String) {
-        val intent = packageManager.getLaunchIntentForPackage(packageName)
-        if (intent == null) answer("$name نصب نیست") else launch(intent, name)
-    }
-
     private fun launch(intent: Intent, name: String) {
-        try {
-            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            answer("$name را باز می‌کنم")
-        } catch (e: Exception) {
-            answer("$name باز نشد")
-        }
+        val screen = ScreenService.instance
+        val metrics = resources.displayMetrics
+        screen?.show("$name", metrics.widthPixels * 0.6f, metrics.heightPixels * 0.4f)
+        Handler(Looper.getMainLooper()).postDelayed({
+            try {
+                (screen ?: this).startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                answer("$name باز نشد")
+            }
+        }, if (screen == null) 0L else 650L)
+        said = "$name را باز می‌کنم"
+        speak(said)
+        changed()
     }
 
     override fun onDestroy() {
