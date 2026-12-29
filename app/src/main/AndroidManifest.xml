@@ -13,7 +13,7 @@
         </intent>
     </queries>
     <application
-        android:label="موج"
+        android:label="Baby AI"
         android:icon="@android:drawable/ic_btn_speak_now"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
