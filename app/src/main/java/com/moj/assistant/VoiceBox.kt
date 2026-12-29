@@ -14,7 +14,7 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /** A Persian male voice that runs inside the app, without internet. */
-class VoiceBox(private val context: Context) {
+class VoiceBox(private val context: Context, private val failed: () -> Unit) {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var engine: OfflineTts? = null
@@ -44,6 +44,7 @@ class VoiceBox(private val context: Context) {
                 engine = OfflineTts(null, config)
             } catch (e: Throwable) {
                 engine = null
+                main.post { failed() }
             }
         }
     }
