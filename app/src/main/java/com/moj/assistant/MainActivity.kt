@@ -39,6 +39,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        watchCrashes()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         build()
         val needed = mutableListOf<String>()
@@ -46,7 +47,9 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) needed.add(Manifest.permission.POST_NOTIFICATIONS)
-        for (permission in listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)) {
+        for (permission in listOf(
+            Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS
+        )) {
             if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) needed.add(permission)
         }
         if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), 1)
@@ -63,6 +66,21 @@ class MainActivity : Activity() {
         if (mode >= 0) {
             intent.removeExtra(AssistantService.CAMERA_MODE)
             setCamera(mode)
+        }
+    }
+
+    // if the app ever crashes, show why on the next start so it can be sent as a screenshot
+    private fun watchCrashes() {
+        val prefs = applicationContext.getSharedPreferences("crash", MODE_PRIVATE)
+        prefs.getString("last", null)?.let {
+            prefs.edit().remove("last").apply()
+            AlertDialog.Builder(this).setTitle("خطای دفعه‌ی قبل (عکس بگیر و بفرست)")
+                .setMessage(it).setPositiveButton("باشه", null).show()
+        }
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            prefs.edit().putString("last", error.stackTraceToString().take(1200)).commit()
+            previous?.uncaughtException(thread, error)
         }
     }
 
@@ -118,6 +136,9 @@ class MainActivity : Activity() {
         chip("کنترل صفحه") { screenDialog() }
         chip("کلید هوش مصنوعی") { keyDialog() }
         column.addView(chips)
+        val version = text(13f, Color.parseColor("#9FE8FF"))
+        version.text = "Baby AI 0.7"
+        column.addView(version)
 
         water = WaterView(this)
         column.addView(water, LinearLayout.LayoutParams(-1, 0, 1f))
