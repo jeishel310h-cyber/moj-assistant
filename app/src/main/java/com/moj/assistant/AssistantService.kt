@@ -11,6 +11,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -79,6 +82,43 @@ class AssistantService : Service(), RecognitionListener {
             changed()
         }
         loadModel()
+        watchInstalls()
+    }
+
+    // says the name of an app as soon as it is installed
+    private val installs = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            val added = intent.data?.schemeSpecificPart ?: return
+            quickInstall.postDelayed({
+                val app = installedApps().firstOrNull { it.first == added }
+                if (app != null && on && !destroyed) answer("برنامه‌ی ${app.second} نصب شد")
+            }, 1000)
+        }
+    }
+    private val quickInstall = Handler(Looper.getMainLooper())
+
+    private fun watchInstalls() {
+        val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED)
+        filter.addDataScheme("package")
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(installs, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(installs, filter)
+        }
+    }
+
+    private fun newestApps(): String {
+        val newest = installedApps().mapNotNull { app ->
+            try {
+                app.second to packageManager.getPackageInfo(app.first, 0).firstInstallTime
+            } catch (e: PackageManager.NameNotFoundException) {
+                null
+            }
+        }.sortedByDescending { it.second }.take(3).map { it.first }
+        if (newest.isEmpty()) return "برنامه‌ای پیدا نکردم"
+        return "آخرین برنامه‌ای که نصب کردی ${newest.first()} است" +
+            if (newest.size > 1) "، قبلش ${newest.drop(1).joinToString(" و ")}" else ""
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -349,6 +389,7 @@ class AssistantService : Service(), RecognitionListener {
                 val text = t.removePrefix(typed).trim()
                 if (s.type(text)) answer("نوشتم") else answer("جای نوشتن پیدا نکردم، اول رویش بزن")
             }
+            has("نصب") && has("تازه", "جدید", "آخر", "چی ", "چه ") -> answer(newestApps())
             t == "بفرست" || t == "ارسال کن" || t == "ارسال" -> screen { s ->
                 if (s.tap("ارسال", "send", "ارسال", "فرستادن")) answer("فرستادم") else answer("دکمه ارسال پیدا نشد")
             }
@@ -474,17 +515,26 @@ class AssistantService : Service(), RecognitionListener {
         val alias = aliases.firstOrNull { entry -> entry.first.any { t.contains(it) } }
         val words = t.split(" ").filter { it.isNotBlank() && it !in filler }
         val name = words.joinToString("")
-        var found = if (alias != null) {
+        // an app whose label is exactly what was said wins over the word list
+        val exact = apps.firstOrNull { name.length > 1 && it.second.replace(" ", "") == name }
+        var found = exact ?: if (alias != null) {
             alias.second.firstNotNullOfOrNull { hint ->
                 apps.firstOrNull { it.first.lowercase().contains(hint) || it.second.contains(hint) }
             }
         } else null
-        if (found != null) {
+        if (exact != null) {
+            rest = ""
+        } else if (found != null) {
             alias?.first?.forEach { rest = rest.replace(Regex("$it\\S*"), " ") }
         } else if (name.length > 1) {
             found = apps.firstOrNull { it.second.replace(" ", "") == name }
                 ?: apps.firstOrNull { it.second.replace(" ", "").let { l -> l.length > 2 && (l.contains(name) || name.contains(l)) } }
                 ?: apps.firstOrNull { name.length > 3 && distance(it.second.replace(" ", ""), name) <= 1 }
+            // Persian speech against an English label, only when one app fits
+            val sound = AppNames.sound(name)
+            if (found == null && sound.length >= 3) {
+                found = apps.filter { AppNames.sound(it.second) == sound }.singleOrNull()
+            }
             rest = ""
         }
         val extra = rest.split(" ").filter { it.isNotBlank() && it !in filler }.joinToString(" ")
@@ -574,6 +624,8 @@ class AssistantService : Service(), RecognitionListener {
 
     override fun onDestroy() {
         destroyed = true
+        unregisterReceiver(installs)
+        quickInstall.removeCallbacksAndMessages(null)
         on = false
         updateTab()
         stopListening()
