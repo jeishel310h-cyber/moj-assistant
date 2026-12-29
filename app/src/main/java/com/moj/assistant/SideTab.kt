@@ -20,17 +20,34 @@ class SideTab(context: Context) : View(context) {
         val d = resources.displayMetrics.density
         val t = SystemClock.uptimeMillis() / 1000f
         val w = width.toFloat()
-        val h = height.toFloat()
+        val full = height.toFloat()
+        // leave room around the pill for its glow
+        val h = full - 20 * d
+        val right = w - 12 * d
         val r = h / 2
+        canvas.save()
+        canvas.translate(0f, 10 * d)
 
+        val pulse = 0.5f + 0.5f * sin(t * 2.5f)
+        val rim = LinearGradient(
+            0f, 0f, right, h,
+            intArrayOf(Color.parseColor("#3EF0FF"), Color.parseColor("#8A6CFF"), Color.parseColor("#FF4FD8")),
+            null, Shader.TileMode.CLAMP
+        )
         paint.style = Paint.Style.FILL
-        paint.color = Color.parseColor("#E60E1850")
-        canvas.drawRoundRect(-r, d, w - d, h - d, r, r, paint)
+        paint.color = Color.parseColor("#141F66")
+        paint.setShadowLayer((7 + 4 * pulse) * d, 0f, 0f, Color.parseColor("#E03EC8FF"))
+        canvas.drawRoundRect(-r, d, right - d, h - d, r, r, paint)
+        paint.clearShadowLayer()
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.5f * d
-        paint.color = Color.parseColor("#6FB8FF")
-        canvas.drawRoundRect(-r, d, w - d, h - d, r, r, paint)
+        paint.strokeWidth = 2.5f * d
+        paint.color = Color.WHITE
+        paint.shader = rim
+        canvas.drawRoundRect(-r, d, right - d, h - d, r, r, paint)
+        paint.shader = null
         paint.style = Paint.Style.FILL
+        paint.color = Color.parseColor("#30FFFFFF")
+        canvas.drawRoundRect(-r, 4 * d, right - 8 * d, h * 0.42f, r / 2, r / 2, paint)
 
         val cx = 26 * d
         val cy = h / 2 + sin(t * 2f) * 1.5f * d
@@ -56,6 +73,7 @@ class SideTab(context: Context) : View(context) {
             val x = 53 * d + i * 6 * d
             canvas.drawRoundRect(x - 1.5f * d, h / 2 - bar / 2, x + 1.5f * d, h / 2 + bar / 2, 2 * d, 2 * d, paint)
         }
+        canvas.restore()
         postInvalidateDelayed(40)
     }
 }
