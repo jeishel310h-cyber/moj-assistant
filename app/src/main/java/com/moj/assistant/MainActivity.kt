@@ -46,6 +46,9 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        for (permission in listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)) {
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) needed.add(permission)
+        }
         if (needed.isNotEmpty()) requestPermissions(needed.toTypedArray(), 1)
         readIntent(intent)
     }
