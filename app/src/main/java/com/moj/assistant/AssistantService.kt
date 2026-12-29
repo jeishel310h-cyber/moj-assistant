@@ -93,6 +93,7 @@ class AssistantService : Service(), RecognitionListener {
             if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
             val added = intent.data?.schemeSpecificPart ?: return
             quickInstall.postDelayed({
+                remember()
                 val app = installedApps().firstOrNull { it.first == added }
                 if (app != null && on && !destroyed) answer("برنامه‌ی ${app.second} نصب شد")
             }, 1000)
@@ -100,7 +101,19 @@ class AssistantService : Service(), RecognitionListener {
     }
     private val quickInstall = Handler(Looper.getMainLooper())
 
+    private fun remember(): List<Pair<String, String>> {
+        val store = getSharedPreferences("apps", MODE_PRIVATE)
+        val apps = installedApps()
+        val before = store.getStringSet("known", null)
+        store.edit().putStringSet("known", apps.map { it.first }.toSet()).apply()
+        return if (before == null) emptyList() else apps.filter { it.first !in before }
+    }
+
     private fun watchInstalls() {
+        val missed = remember()
+        if (missed.isNotEmpty()) quickInstall.postDelayed({
+            if (!destroyed && on) answer("تازه نصب کردی: " + missed.take(3).joinToString(" و ") { it.second })
+        }, 9000)
         val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED)
         filter.addDataScheme("package")
         if (Build.VERSION.SDK_INT >= 33) {
@@ -401,6 +414,7 @@ class AssistantService : Service(), RecognitionListener {
             has("صفحه اصلی", "برو خونه", "بیا بیرون", "برو بیرون", "خارج شو") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
             has("برنامه های اخیر") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) }
             has("اعلان") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS) }
+            has("صفحه") && has("نظر", "چی میبینی", "چی می بینی", "توضیح") -> opinion(raw)
             has("صفحه رو بخون", "صفحه را بخوان", "بخونش") -> screen { answer(it.read().ifBlank { "چیزی برای خواندن نیست" }) }
             has("لایک", "پسند") -> screen { s ->
                 if (!s.tap("لایک", "like", "پسندیدن", "پسند", "لایک")) answer("دکمه لایک پیدا نشد")
@@ -460,7 +474,7 @@ class AssistantService : Service(), RecognitionListener {
             open -> openByName(t)
             else -> {
                 val app = if (tokens.size <= 4) namedApp(t, tokens) else null
-                if (app != null) openByName(app) else unknown()
+                if (app != null) openByName(app) else think(raw)
             }
         }
     }
@@ -564,7 +578,8 @@ class AssistantService : Service(), RecognitionListener {
         } else if (name.isNotBlank() && ScreenService.instance?.tap(words.joinToString(" "), words.joinToString(" ")) == true) {
             answer("باز کردم")
         } else {
-            answer("${words.joinToString(" ")} را پیدا نکردم")
+            if (Brain.enoughRam(this) && Brain.ready(this)) think(t)
+            else answer("${words.joinToString(" ")} را پیدا نکردم")
         }
     }
 
@@ -603,11 +618,67 @@ class AssistantService : Service(), RecognitionListener {
         answer("مخاطبی به اسم $said پیدا نکردم")
     }
 
-    // everything stays on the phone: an unknown sentence is never sent anywhere
+    // everything stays on the phone: the brain is a model file on the phone itself
     private fun unknown() {
         if (appVisible) return answer("متوجه نشدم")
         said = "متوجه نشدم"
         changed()
+    }
+
+    private fun think(words: String) {
+        if (words.split(" ").size < 2 || !Brain.enoughRam(this) || !Brain.ready(this)) return unknown()
+        if (Brain.busy) return
+        said = "دارم فکر می‌کنم…"
+        changed()
+        val apps = installedApps()
+        val system = "تو مغز دستیار صوتی Baby AI روی گوشی اندروید هستی. " +
+            "جمله‌ی کاربر از تشخیص صدا آمده و ممکن است کلمه‌هایش اشتباه باشد؛ منظورش را حدس بزن. " +
+            "فقط یک خط بنویس، دقیقا به یکی از این شکل‌ها:\n" +
+            "باز: نام برنامه از فهرست\nخانه\nبرگشت\nپایین\nبالا\nبگو: یک جواب کوتاه فارسی\n" +
+            "اگر مطمئن نیستی، با «بگو:» بپرس منظورش چیست.\n" +
+            "فهرست برنامه‌ها: " + apps.joinToString("، ") { it.second }
+        Brain.ask(this, system, words) { reply, problem ->
+            if (destroyed || !on) return@ask
+            if (reply == null) return@ask answer("مغز اجرا نشد: $problem")
+            obey(reply.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: "", apps)
+        }
+    }
+
+    // only harmless actions: the brain never calls or sends anything by itself
+    private fun obey(line: String, apps: List<Pair<String, String>>) {
+        val word = ScreenService.clean(line).trim('.', '«', '»', ' ')
+        when {
+            word.startsWith("باز:") -> {
+                val name = word.removePrefix("باز:").trim('.', '«', '»', ' ')
+                val app = apps.firstOrNull { it.second == name }
+                    ?: apps.firstOrNull { name.length > 2 && it.second.contains(name) }
+                val intent = app?.let { packageManager.getLaunchIntentForPackage(it.first) }
+                if (app != null && intent != null) launch(intent, app.second) else answer("$name را پیدا نکردم")
+            }
+            word == "خانه" -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
+            word == "برگشت" -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
+            word == "پایین" -> screen { it.scroll(true) }
+            word == "بالا" -> screen { it.scroll(false) }
+            else -> answer(line.removePrefix("بگو:").trim().ifBlank { "متوجه نشدم" })
+        }
+    }
+
+    private fun opinion(question: String) = screen { s ->
+        val seen = s.read()
+        when {
+            !Brain.enoughRam(this) -> answer("رم این گوشی برای مغز کافی نیست")
+            !Brain.ready(this) -> answer("اول مغز را از داخل برنامه دانلود کن")
+            seen.isBlank() -> answer("نوشته‌ای روی صفحه نمی‌بینم")
+            !Brain.busy -> {
+                said = "دارم فکر می‌کنم…"
+                changed()
+                val system = "نوشته‌های روی صفحه‌ی گوشی کاربر این است: " + seen +
+                    "\nبه سؤالش کوتاه و ساده به فارسی جواب بده و نظرت را بگو."
+                Brain.ask(this, system, question) { reply, problem ->
+                    if (!destroyed && on) answer(reply ?: "مغز اجرا نشد: $problem")
+                }
+            }
+        }
     }
 
     private fun launch(intent: Intent, name: String) {
