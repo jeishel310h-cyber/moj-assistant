@@ -19,6 +19,8 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -28,9 +30,9 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var you: TextView
     private lateinit var reply: TextView
-    private lateinit var power: Button
-    private lateinit var sound: Button
-    private lateinit var eye: Button
+    private lateinit var power: ImageButton
+    private lateinit var sound: ImageButton
+    private lateinit var eye: ImageButton
 
     private var cameraMode = 0
     private var askedOverlay = false
@@ -99,17 +101,22 @@ class MainActivity : Activity() {
         column.setPadding(dp(22), dp(16), dp(22), dp(16))
         column.fitsSystemWindows = true
 
-        val title = text(26f)
-        title.text = "Baby AI"
-        column.addView(title)
-
-        val keyButton = button(12f) { keyDialog() }
-        keyButton.text = "کلید هوش مصنوعی"
-        keyButton.background = solid("#1B2A5E", 18)
-        column.addView(keyButton, LinearLayout.LayoutParams(dp(150), dp(38)))
+        val chips = LinearLayout(this)
+        chips.gravity = Gravity.CENTER
+        fun chip(label: String, action: () -> Unit) {
+            val view = button(12f, action)
+            view.text = label
+            view.background = solid("#801B2A6E", 18)
+            val params = LinearLayout.LayoutParams(dp(140), dp(38))
+            params.marginStart = dp(6)
+            params.marginEnd = dp(6)
+            chips.addView(view, params)
+        }
+        chip("کنترل صفحه") { screenDialog() }
+        chip("کلید هوش مصنوعی") { keyDialog() }
+        column.addView(chips)
 
         water = WaterView(this)
-        water.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         column.addView(water, LinearLayout.LayoutParams(-1, 0, 1f))
 
         status = text(18f, Color.parseColor("#9FE8FF"))
@@ -120,10 +127,12 @@ class MainActivity : Activity() {
         you.background = solid("#CC3550C8", 18)
         reply.background = solid("#B3141A38", 18)
         for (bubble in listOf(you, reply)) {
-            bubble.setPadding(dp(16), dp(10), dp(16), dp(10))
+            bubble.setPadding(dp(20), dp(12), dp(20), dp(12))
             bubble.visibility = View.INVISIBLE
             val params = LinearLayout.LayoutParams(-2, -2)
             params.topMargin = dp(10)
+            // one bubble on each side
+            params.gravity = if (bubble === you) Gravity.START else Gravity.END
             column.addView(bubble, params)
         }
 
@@ -132,18 +141,19 @@ class MainActivity : Activity() {
         panel.background = solid("#99101634", 34)
         panel.setPadding(dp(14), dp(10), dp(14), dp(10))
 
-        sound = button(12f) { AssistantService.instance?.toggleMute() }
-        power = button(16f) {
+        sound = roundButton(R.drawable.ic_speaker) { AssistantService.instance?.toggleMute() }
+        power = roundButton(R.drawable.ic_power) {
             val service = AssistantService.instance
             if (service != null) service.toggleOn() else startAssistant()
         }
-        eye = button(12f) { nextCamera() }
-        panel.addView(sound, LinearLayout.LayoutParams(dp(76), dp(60)))
-        val middle = LinearLayout.LayoutParams(dp(84), dp(84))
-        middle.marginStart = dp(12)
-        middle.marginEnd = dp(12)
+        eye = roundButton(R.drawable.ic_camera) { nextCamera() }
+        panel.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        panel.addView(sound, LinearLayout.LayoutParams(dp(60), dp(60)))
+        val middle = LinearLayout.LayoutParams(dp(82), dp(82))
+        middle.marginStart = dp(34)
+        middle.marginEnd = dp(34)
         panel.addView(power, middle)
-        panel.addView(eye, LinearLayout.LayoutParams(dp(76), dp(60)))
+        panel.addView(eye, LinearLayout.LayoutParams(dp(60), dp(60)))
 
         val params = LinearLayout.LayoutParams(-2, -2)
         params.topMargin = dp(16)
@@ -162,25 +172,35 @@ class MainActivity : Activity() {
         setOnClickListener { action() }
     }
 
+    private fun roundButton(icon: Int, action: () -> Unit) = ImageButton(this).apply {
+        setImageResource(icon)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        stateListAnimator = null
+        setOnClickListener { action() }
+    }
+
+    private fun circle(from: String, to: String, ring: String, width: Int) =
+        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor(from), Color.parseColor(to))).apply {
+            shape = GradientDrawable.OVAL
+            setStroke(dp(width), Color.parseColor(ring))
+        }
+
     private fun refresh() {
         val service = AssistantService.instance
         val on = service?.on ?: false
         val muted = service?.muted ?: false
-        power.text = if (on) "⏻\nقطع" else "⏻\nوصل"
-        power.background = if (on) round(intArrayOf(Color.parseColor("#FF7A8A"), Color.parseColor("#D61F55")), 36)
-        else round(intArrayOf(Color.parseColor("#22B98A"), Color.parseColor("#0B6B62")), 36)
-        sound.text = if (muted) "صدا\nبسته" else "صدا\nباز"
-        sound.background = solid(if (muted) "#8A2F45" else "#1B2A5E", 22)
+        power.background = if (on) circle("#FF6478", "#E01848", "#80FF8CA0", 5)
+        else circle("#2FD6A0", "#0B7A6A", "#8070FFD0", 5)
+        power.setPadding(dp(22), dp(22), dp(22), dp(22))
+        sound.background = if (muted) circle("#A8405A", "#6E2038", "#66FFFFFF", 1) else circle("#2A3C86", "#141E52", "#66A0C0FF", 1)
+        sound.setPadding(dp(17), dp(17), dp(17), dp(17))
         status.text = service?.status ?: if (hasMic()) "Baby AI خاموش است" else "اجازه‌ی میکروفون را بده"
         show(you, service?.heard ?: "")
         show(reply, service?.said ?: "")
         water.active = service?.listening ?: false
-        eye.text = when (cameraMode) {
-            1 -> "\u062f\u0648\u0631\u0628\u06cc\u0646\n\u0639\u0642\u0628"
-            2 -> "\u062f\u0648\u0631\u0628\u06cc\u0646\n\u062c\u0644\u0648"
-            else -> "\u062f\u0648\u0631\u0628\u06cc\u0646\n\u062e\u0627\u0645\u0648\u0634"
-        }
-        eye.background = solid(if (cameraMode == 0) "#1B2A5E" else "#0D6E78", 22)
+        eye.background = if (cameraMode == 0) circle("#2A3C86", "#141E52", "#66A0C0FF", 1)
+        else circle("#12A0AC", "#0A6470", "#AA8CF4FF", 2)
+        eye.setPadding(dp(17), dp(17), dp(17), dp(17))
     }
 
     private fun show(bubble: TextView, words: String) {
@@ -252,6 +272,19 @@ class MainActivity : Activity() {
             .setTitle("کلید OpenRouter")
             .setView(input)
             .setPositiveButton("ذخیره") { _, _ -> AiClient.save(this, input.text.toString()) }
+            .setNegativeButton("لغو", null)
+            .show()
+    }
+
+    private fun screenDialog() {
+        if (ScreenService.instance != null) {
+            AlertDialog.Builder(this).setMessage("کنترل صفحه روشن است.").setPositiveButton("باشه", null).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("کنترل صفحه")
+            .setMessage("در صفحه‌ی بعد: برنامه‌های دانلودشده، بعد Baby AI، بعد روشن.\n\nاگر خاکستری بود: تنظیمات برنامه‌ی Baby AI، سه نقطه، اجازه‌ی تنظیمات محدودشده.")
+            .setPositiveButton("برو") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             .setNegativeButton("لغو", null)
             .show()
     }
