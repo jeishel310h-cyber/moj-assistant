@@ -98,7 +98,7 @@ class MainActivity : Activity(), RecognitionListener {
         column.fitsSystemWindows = true
 
         val title = text(26f)
-        title.text = "\u0645\u0648\u062c"
+        title.text = "Baby AI"
         column.addView(title)
 
         water = WaterView(this)
@@ -176,7 +176,7 @@ class MainActivity : Activity(), RecognitionListener {
         eye.background = solid(if (cameraMode == 0) "#1B2A5E" else "#0D6E78", 22)
         water.active = on && service != null
         if (model != null) {
-            status.text = if (on) "\u062f\u0627\u0631\u0645 \u06af\u0648\u0634 \u0645\u06cc\u200c\u062f\u0645\u2026" else "\u0645\u0648\u062c \u062e\u0627\u0645\u0648\u0634 \u0627\u0633\u062a"
+            status.text = if (on) "\u062f\u0627\u0631\u0645 \u06af\u0648\u0634 \u0645\u06cc\u200c\u062f\u0645\u2026" else "Baby AI \u062e\u0627\u0645\u0648\u0634 \u0627\u0633\u062a"
         }
     }
 
