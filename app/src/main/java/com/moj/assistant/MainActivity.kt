@@ -134,7 +134,7 @@ class MainActivity : Activity() {
         chip("کنترل صفحه") { screenDialog() }
         column.addView(chips)
         val version = text(13f, Color.parseColor("#9FE8FF"))
-        version.text = "Baby AI 0.9"
+        version.text = "Baby AI 0.10"
         column.addView(version)
 
         water = WaterView(this)
