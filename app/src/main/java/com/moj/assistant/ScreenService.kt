@@ -102,11 +102,13 @@ class ScreenService : AccessibilityService() {
         val box = Rect()
         node.getBoundsInScreen(box)
         show("", box.exactCenterX(), box.exactCenterY())
-        var target: AccessibilityNodeInfo? = node
-        while (target != null && !target.isClickable) target = target.parent
-        if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) {
-            stroke(box.exactCenterX(), box.exactCenterY(), box.exactCenterX(), box.exactCenterY(), 60)
-        }
+        handler.postDelayed({
+            var target: AccessibilityNodeInfo? = node
+            while (target != null && !target.isClickable) target = target.parent
+            if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) {
+                stroke(box.exactCenterX(), box.exactCenterY(), box.exactCenterX(), box.exactCenterY(), 60)
+            }
+        }, 700)
     }
 
     /** Replaces whatever is in a text field. */
