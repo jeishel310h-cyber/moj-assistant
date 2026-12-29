@@ -11,9 +11,9 @@ android {
         applicationId = "com.moj.assistant"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.4"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 5
+        versionName = "0.5"
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {
@@ -31,6 +31,20 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
+
+// app/icon/ may hold the owner's own icon picture; without one the drawn icon is used
+val iconOut = layout.buildDirectory.dir("generated/icon").get().asFile
+iconOut.deleteRecursively()
+val picture = file("icon").listFiles()?.firstOrNull { it.extension.lowercase() in listOf("png", "jpg", "jpeg", "webp") }
+if (picture != null) {
+    picture.copyTo(File(iconOut, "drawable-nodpi/ic_user.${picture.extension.lowercase()}"))
+} else {
+    File(iconOut, "drawable/ic_user.xml").apply {
+        parentFile.mkdirs()
+        writeText("<inset xmlns:android=\"http://schemas.android.com/apk/res/android\" android:drawable=\"@drawable/ic_fg\" />")
+    }
+}
+android.sourceSets.getByName("main").res.srcDir(iconOut)
 
 dependencies {
     implementation("net.java.dev.jna:jna:5.13.0@aar")
