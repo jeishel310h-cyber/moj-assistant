@@ -11,8 +11,8 @@ android {
         applicationId = "com.moj.assistant"
         minSdk = 29
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = 7
+        versionName = "0.7"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -63,21 +63,26 @@ if (!engineFile.exists()) {
     tool("curl", "-fsSL", "--retry", "3", "-o", "sherpa.tmp", "$releases/v1.12.15/sherpa-onnx-1.12.15.aar")
     File(voiceDir, "sherpa.tmp").renameTo(engineFile)
 }
-val voiceName = "vits-piper-fa_IR-amir-medium-int8"
-val voiceAssets = File(voiceDir, "assets/voice")
-if (!File(voiceAssets, "model.onnx").exists()) {
-    tool("curl", "-fsSL", "--retry", "3", "-o", "voice.tar.bz2", "$releases/tts-models/$voiceName.tar.bz2")
-    tool("tar", "-xjf", "voice.tar.bz2")
-    val source = File(voiceDir, voiceName)
-    File(source, "tokens.txt").copyTo(File(voiceAssets, "tokens.txt"), true)
-    // only the parts of espeak that Persian and English need
-    for (name in listOf("phontab", "phondata", "phonindex", "intonations", "fa_dict", "en_dict", "lang", "voices")) {
-        val part = File(source, "espeak-ng-data/$name")
-        if (part.exists()) part.copyRecursively(File(voiceAssets, "espeak-ng-data/$name"), true)
+// an app/slim file makes a small update that reuses the voice files already on the phone
+if (file("slim").exists()) {
+    android.sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+} else {
+    val voiceName = "vits-piper-fa_IR-amir-medium-int8"
+    val voiceAssets = File(voiceDir, "assets/voice")
+    if (!File(voiceAssets, "model.onnx").exists()) {
+        tool("curl", "-fsSL", "--retry", "3", "-o", "voice.tar.bz2", "$releases/tts-models/$voiceName.tar.bz2")
+        tool("tar", "-xjf", "voice.tar.bz2")
+        val source = File(voiceDir, voiceName)
+        File(source, "tokens.txt").copyTo(File(voiceAssets, "tokens.txt"), true)
+        // only the parts of espeak that Persian and English need
+        for (name in listOf("phontab", "phondata", "phonindex", "intonations", "fa_dict", "en_dict", "lang", "voices")) {
+            val part = File(source, "espeak-ng-data/$name")
+            if (part.exists()) part.copyRecursively(File(voiceAssets, "espeak-ng-data/$name"), true)
+        }
+        File(source, "fa_IR-amir-medium.onnx").copyTo(File(voiceAssets, "model.onnx"), true)
     }
-    File(source, "fa_IR-amir-medium.onnx").copyTo(File(voiceAssets, "model.onnx"), true)
+    android.sourceSets.getByName("main").assets.srcDir(File(voiceDir, "assets"))
 }
-android.sourceSets.getByName("main").assets.srcDir(File(voiceDir, "assets"))
 
 dependencies {
     implementation(files(engineFile))
