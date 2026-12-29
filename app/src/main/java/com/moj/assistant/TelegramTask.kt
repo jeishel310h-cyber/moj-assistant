@@ -43,20 +43,20 @@ class TelegramTask(private val say: (String) -> Unit) {
         when (step) {
             Step.WORKING -> return true
             Step.PICK -> {
-                wait()
+                idle()
                 val index = listOf("اول", "دوم", "سوم").indexOfFirst { t.startsWith(it) }
                 val chosen = rows.getOrNull(index) ?: rows.singleOrNull { it.title == t }
                 if (chosen == null) say("بگو اولی، دومی یا سومی. یا بگو لغو") else open(chosen)
                 return true
             }
             Step.ASK_TEXT -> {
-                wait()
+                idle()
                 text = t
                 write()
                 return true
             }
             Step.CONFIRM -> {
-                wait()
+                idle()
                 when (t) {
                     "بله", "آره", "اره", "بفرست", "بله بفرست", "آره بفرست" -> deliver()
                     "نه", "خیر", "نفرست", "نه نفرست" -> {
@@ -100,7 +100,7 @@ class TelegramTask(private val say: (String) -> Unit) {
         say(words)
     }
 
-    private fun wait() {
+    private fun idle() {
         handler.removeCallbacks(giveUp)
         handler.postDelayed(giveUp, 90_000)
     }
@@ -172,7 +172,7 @@ class TelegramTask(private val say: (String) -> Unit) {
             else -> {
                 rows = rows.take(3)
                 step = Step.PICK
-                wait()
+                idle()
                 val order = listOf("اولی", "دومی", "سومی")
                 say("چند مورد هست. " + rows.mapIndexed { i, row -> "${order[i]} ${row.title}" }.joinToString("، ") + ". کدام؟")
             }
@@ -212,7 +212,7 @@ class TelegramTask(private val say: (String) -> Unit) {
             readOnly -> finish("چت $chat. $messages")
             text.isBlank() -> {
                 step = Step.ASK_TEXT
-                wait()
+                idle()
                 say("چت $chat. $messages. چه بنویسم؟")
             }
             else -> write()
@@ -225,7 +225,7 @@ class TelegramTask(private val say: (String) -> Unit) {
         ScreenService.instance?.put(input, text)
         handler.postDelayed({
             step = Step.CONFIRM
-            wait()
+            idle()
             say("برای $chat نوشتم: $text. بفرستم؟")
         }, 700)
     }
