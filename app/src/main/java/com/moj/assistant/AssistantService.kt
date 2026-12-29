@@ -64,6 +64,7 @@ class AssistantService : Service(), RecognitionListener {
     private var speech: SpeechService? = null
     private var recognizer: Recognizer? = null
     private var voice: VoiceBox? = null
+    private var voiceProblem: String? = null
     private val quick = Handler(Looper.getMainLooper())
     private var partial = ""
     private var lastDone = ""
@@ -77,8 +78,9 @@ class AssistantService : Service(), RecognitionListener {
         super.onCreate()
         instance = this
         foreground()
-        voice = VoiceBox(this) {
-            status = "صدای دستیار بارگذاری نشد"
+        voice = VoiceBox(this) { problem ->
+            voiceProblem = problem
+            status = problem
             changed()
         }
         loadModel()
@@ -253,7 +255,7 @@ class AssistantService : Service(), RecognitionListener {
                         loaded.close()
                     } else {
                         model = loaded
-                        status = "دارم گوش می‌دم…"
+                        status = voiceProblem ?: "دارم گوش می‌دم…"
                         listen()
                         changed()
                     }
@@ -456,7 +458,10 @@ class AssistantService : Service(), RecognitionListener {
                 launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "جستجو")
             }
             open -> openByName(t)
-            else -> unknown()
+            else -> {
+                val app = if (tokens.size <= 4) namedApp(t, tokens) else null
+                if (app != null) openByName(app) else unknown()
+            }
         }
     }
 
@@ -512,6 +517,11 @@ class AssistantService : Service(), RecognitionListener {
             .filter { it.activityInfo.packageName != packageName }
             .map { it.activityInfo.packageName to ScreenService.clean(it.loadLabel(packageManager).toString()) }
             .distinctBy { it.first }
+    }
+
+    private fun namedApp(t: String, tokens: List<String>): String? {
+        aliases.firstOrNull { entry -> entry.first.any { t.contains(it) } }?.let { return it.first.first() }
+        return installedApps().firstOrNull { it.second.length > 3 && it.second in tokens }?.second
     }
 
     private fun openByName(t: String) {
