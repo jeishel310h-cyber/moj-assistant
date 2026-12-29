@@ -1,6 +1,11 @@
 package com.moj.assistant
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityService
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Handler
+import android.os.Looper
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -131,7 +136,7 @@ class AssistantService : Service(), RecognitionListener {
         val density = resources.displayMetrics.density
         val view = SideTab(this)
         val params = WindowManager.LayoutParams(
-            (52 * density).toInt(), (108 * density).toInt(),
+            (92 * density).toInt(), (46 * density).toInt(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -275,6 +280,7 @@ class AssistantService : Service(), RecognitionListener {
 
     private fun answer(words: String) {
         said = words
+        if (!appVisible) ScreenService.instance?.let { if (words != "نوشتم" && words != "فرستادم") it.show(words) }
         if (canSpeak && !muted) {
             // do not listen to our own voice
             speech?.setPause(true)
@@ -286,12 +292,40 @@ class AssistantService : Service(), RecognitionListener {
     // ---------- commands ----------
 
     private fun handle(raw: String) {
-        val t = raw.replace('ي', 'ی').replace('ك', 'ک').replace('\u200c', ' ')
+        val t = ScreenService.clean(raw)
+        val tokens = t.split(" ")
         fun has(vararg words: String) = words.any { t.contains(it) }
-        val open = has("باز", "روشن", "برو")
+        fun word(vararg words: String) = words.any { it in tokens }
+        val open = has("باز", "روشن") || word("برو")
         val close = has("ببند", "خاموش", "قطع")
+        ToneGenerator(AudioManager.STREAM_MUSIC, 40).let { tone ->
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 80)
+            Handler(Looper.getMainLooper()).postDelayed({ tone.release() }, 200)
+        }
 
+        val typed = listOf("بنویس", "تایپ کن").firstOrNull { t.startsWith("$it ") }
         when {
+            typed != null -> screen { s ->
+                val text = t.removePrefix(typed).trim()
+                if (s.type(text)) answer("نوشتم") else answer("جای نوشتن پیدا نکردم، اول رویش بزن")
+            }
+            t == "بفرست" || t == "ارسال کن" || t == "ارسال" -> screen { s ->
+                if (s.tap("ارسال", "send", "ارسال", "فرستادن")) answer("فرستادم") else answer("دکمه ارسال پیدا نشد")
+            }
+            word("پایین") || has("بعدی") -> screen { it.scroll(true) }
+            word("بالا") || has("قبلی") -> screen { it.scroll(false) }
+            word("برگرد") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
+            has("صفحه اصلی", "برو خونه") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
+            has("برنامه های اخیر") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) }
+            has("اعلان") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS) }
+            has("صفحه رو بخون", "صفحه را بخوان", "بخونش") -> screen { answer(it.read().ifBlank { "چیزی برای خواندن نیست" }) }
+            has("لایک", "پسند") -> screen { s ->
+                if (!s.tap("لایک", "like", "پسندیدن", "پسند", "لایک")) answer("دکمه لایک پیدا نشد")
+            }
+            has("بزن روی", "کلیک کن روی") || (t.startsWith("روی ") && t.endsWith(" بزن")) -> screen { s ->
+                val name = t.replace("بزن روی", "").replace("کلیک کن روی", "").removePrefix("روی ").removeSuffix(" بزن").trim()
+                if (!s.tap(name, name)) answer("$name را روی صفحه پیدا نکردم")
+            }
             has("دوربین") && close -> {
                 openApp(0)
                 answer("دوربین بسته شد")
@@ -315,21 +349,36 @@ class AssistantService : Service(), RecognitionListener {
                 val minute = now.get(Calendar.MINUTE).toString().padStart(2, '0')
                 answer("ساعت ${now.get(Calendar.HOUR_OF_DAY)}:$minute است")
             }
-            has("صفحه اصلی", "برو خونه") ->
-                launch(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), "صفحه اصلی")
             has("تنظیمات") && open -> launch(Intent(Settings.ACTION_SETTINGS), "تنظیمات")
-            has("تلگرام") && open -> app("org.telegram.messenger", "تلگرام")
-            has("اینستا") && open -> app("com.instagram.android", "اینستاگرام")
-            has("واتس") && open -> app("com.whatsapp", "واتساپ")
-            has("یوتیوب") && open -> app("com.google.android.youtube", "یوتیوب")
-            has("کروم", "مرورگر") && open -> app("com.android.chrome", "مرورگر")
             has("جستجو کن", "سرچ کن") -> {
                 val query = t.replace("جستجو کن", "").replace("سرچ کن", "").trim()
                 val url = "https://www.google.com/search?q=" + Uri.encode(query)
                 launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "جستجو")
             }
+            open -> openByName(t)
             else -> askAi(raw)
         }
+    }
+
+    private fun screen(action: (ScreenService) -> Unit) {
+        val service = ScreenService.instance
+        if (service == null) answer("اول کنترل صفحه را از داخل برنامه روشن کن") else action(service)
+    }
+
+    private fun openByName(t: String) {
+        val known = listOf(
+            "تلگرام" to "org.telegram.messenger", "اینستا" to "com.instagram.android",
+            "واتس" to "com.whatsapp", "یوتیوب" to "com.google.android.youtube",
+            "کروم" to "com.android.chrome", "مرورگر" to "com.android.chrome"
+        )
+        known.firstOrNull { t.contains(it.first) }?.let { return app(it.second, it.first) }
+        val name = t.split(" ").filter { it !in listOf("باز", "کن", "رو", "را", "برنامه", "روشن", "برو", "تو") }
+            .joinToString(" ")
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val match = packageManager.queryIntentActivities(launcher, 0).firstOrNull {
+            name.isNotBlank() && ScreenService.clean(it.loadLabel(packageManager).toString()).contains(name)
+        }
+        if (match != null) app(match.activityInfo.packageName, name) else askAi(t)
     }
 
     private fun askAi(words: String) {
