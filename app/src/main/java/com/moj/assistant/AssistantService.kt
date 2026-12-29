@@ -163,7 +163,10 @@ class AssistantService : Service(), RecognitionListener {
 
     fun toggleOn() {
         on = !on
-        if (!on) telegram.cancel()
+        if (!on) {
+            telegram.cancel()
+            agent.cancel()
+        }
         if (on) listen() else stopListening()
         status = if (on) "دارم گوش می‌دم…" else "Baby AI خاموش است"
         updateTab()
@@ -323,7 +326,7 @@ class AssistantService : Service(), RecognitionListener {
         changed()
         quick.removeCallbacksAndMessages(null)
         // a finished command is done right away, without waiting for silence
-        if (!telegram.listening && isShortCommand(words)) quick.postDelayed({
+        if (!telegram.listening && !agent.listening && isShortCommand(words)) quick.postDelayed({
             run(words)
             speech?.reset()
         }, 450)
@@ -399,7 +402,10 @@ class AssistantService : Service(), RecognitionListener {
         } catch (e: RuntimeException) {
         }
 
+        if (agent.hear(t)) return
         if (telegram.hear(t) { telegramApp() }) return
+        // a job inside an app, as opposed to only opening it
+        if (tokens.size >= 5 && has("برو تو", "برو داخل", "داخل برنامه", "با کلود", "با کلاد")) return agent.start(raw)
 
         val typed = listOf("بنویس", "تایپ کن").firstOrNull { t.startsWith("$it ") }
         when {
@@ -483,6 +489,8 @@ class AssistantService : Service(), RecognitionListener {
     }
 
     private val telegram = TelegramTask { answer(it) }
+
+    private val agent = Agent(this, { answer(it) }, { installedApps() })
 
     private fun telegramApp(): String? {
         val apps = installedApps()
@@ -646,13 +654,15 @@ class AssistantService : Service(), RecognitionListener {
         val system = "تو مغز دستیار صوتی Baby AI روی گوشی اندروید هستی. " +
             "جمله‌ی کاربر از تشخیص صدا آمده و ممکن است کلمه‌هایش اشتباه باشد؛ منظورش را حدس بزن. " +
             "فقط یک خط بنویس، دقیقا به یکی از این شکل‌ها:\n" +
+            "کار: (اگر باید داخل یک برنامه کاری انجام شود)\n" +
             "باز: نام برنامه از فهرست\nخانه\nبرگشت\nپایین\nبالا\nبگو: یک جواب کوتاه فارسی\n" +
             "اگر مطمئن نیستی، با «بگو:» بپرس منظورش چیست.\n" +
             "فهرست برنامه‌ها: " + apps.joinToString("، ") { it.second }
         Brain.ask(this, system, words) { reply, problem ->
             if (destroyed || !on) return@ask
             if (reply == null) return@ask answer("مغز اجرا نشد: $problem")
-            obey(reply.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: "", apps)
+            val line = reply.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: ""
+            if (line.startsWith("کار")) agent.start(words) else obey(line, apps)
         }
     }
 
@@ -717,6 +727,7 @@ class AssistantService : Service(), RecognitionListener {
     override fun onDestroy() {
         destroyed = true
         telegram.cancel()
+        agent.cancel()
         unregisterReceiver(installs)
         quickInstall.removeCallbacksAndMessages(null)
         on = false
