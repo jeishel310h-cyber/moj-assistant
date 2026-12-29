@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.AlarmClock
 import android.provider.Settings
+import android.telecom.TelecomManager
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -73,7 +74,10 @@ class AssistantService : Service(), RecognitionListener {
         super.onCreate()
         instance = this
         foreground()
-        voice = VoiceBox(this)
+        voice = VoiceBox(this) {
+            status = "صدای دستیار بارگذاری نشد"
+            changed()
+        }
         loadModel()
     }
 
@@ -161,12 +165,27 @@ class AssistantService : Service(), RecognitionListener {
                         manager.updateViewLayout(v, params)
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) openApp(null)
+                // during a call, a tap on the tab hangs up
+                MotionEvent.ACTION_UP -> if (!moved) { if (inCall()) hangUp() else openApp(null) }
             }
             true
         }
         manager.addView(view, params)
         tab = view
+    }
+
+    private fun inCall(): Boolean {
+        val mode = (getSystemService(AUDIO_SERVICE) as AudioManager).mode
+        return mode == AudioManager.MODE_IN_CALL
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hangUp() {
+        if (checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
+            return answer("اجازه‌ی قطع تماس داده نشده")
+        }
+        val ended = (getSystemService(TELECOM_SERVICE) as TelecomManager).endCall()
+        answer(if (ended) "تماس قطع شد" else "تماسی برای قطع کردن نبود")
     }
 
     private fun openApp(cameraMode: Int?) {
@@ -251,7 +270,7 @@ class AssistantService : Service(), RecognitionListener {
         if (isShortCommand(words)) quick.postDelayed({
             run(words)
             speech?.reset()
-        }, 550)
+        }, 450)
     }
 
     override fun onResult(hypothesis: String?) {
@@ -269,7 +288,7 @@ class AssistantService : Service(), RecognitionListener {
         if (t.startsWith("بنویس") || t.startsWith("تایپ")) return false
         return listOf(
             "باز کن", "واز کن", "وا کن", "ببند", "برو پایین", "برو بالا", "برگرد", "بفرست",
-            "تماس بگیر", "زنگ بزن", "صفحه اصلی", "لایک کن", "خاموش کن", "روشن کن"
+            "تماس بگیر", "زنگ بزن", "صفحه اصلی", "لایک کن", "خاموش کن", "روشن کن", "قطع کن", "بیا بیرون"
         ).any { t.endsWith(it) }
     }
 
@@ -299,7 +318,7 @@ class AssistantService : Service(), RecognitionListener {
     }
 
     private fun speak(words: String) {
-        if (muted) return
+        if (muted || inCall()) return
         // do not listen to our own voice
         speech?.setPause(true)
         voice?.speak(words) {
@@ -317,9 +336,11 @@ class AssistantService : Service(), RecognitionListener {
         fun word(vararg words: String) = words.any { it in tokens }
         val open = has("باز", "روشن", "واز") || word("برو", "وا")
         val close = has("ببند", "خاموش", "قطع")
-        ToneGenerator(AudioManager.STREAM_MUSIC, 40).let { tone ->
+        try {
+            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 40)
             tone.startTone(ToneGenerator.TONE_PROP_BEEP, 80)
             Handler(Looper.getMainLooper()).postDelayed({ tone.release() }, 200)
+        } catch (e: RuntimeException) {
         }
 
         val typed = listOf("بنویس", "تایپ کن").firstOrNull { t.startsWith("$it ") }
@@ -334,7 +355,7 @@ class AssistantService : Service(), RecognitionListener {
             word("پایین") || has("بعدی") -> screen { it.scroll(true) }
             word("بالا") || has("قبلی") -> screen { it.scroll(false) }
             word("برگرد") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
-            has("صفحه اصلی", "برو خونه") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
+            has("صفحه اصلی", "برو خونه", "بیا بیرون", "برو بیرون", "خارج شو") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
             has("برنامه های اخیر") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) }
             has("اعلان") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS) }
             has("صفحه رو بخون", "صفحه را بخوان", "بخونش") -> screen { answer(it.read().ifBlank { "چیزی برای خواندن نیست" }) }
@@ -345,7 +366,9 @@ class AssistantService : Service(), RecognitionListener {
                 val name = t.replace("بزن روی", "").replace("کلیک کن روی", "").removePrefix("روی ").removeSuffix(" بزن").trim()
                 if (!s.tap(name, name)) answer("$name را روی صفحه پیدا نکردم")
             }
-            has("تماس بگیر", "زنگ بزن", "تماس بگیرید") -> call(t)
+            has("قطع کن", "قطعش کن", "تماس رو قطع") -> hangUp()
+            has("تماس بگیر", "زنگ بزن", "تماس بگیرید", "زنگ بزنید") -> call(t)
+            has("تماسگیر", "تماس گیر", "شماره گیر") -> launch(Intent(Intent.ACTION_DIAL), "تلفن")
             has("بخش تماس", "تلفن رو باز", "تماس رو باز") -> launch(Intent(Intent.ACTION_DIAL), "تلفن")
             has("دوربین") && close -> {
                 openApp(0)
@@ -418,7 +441,8 @@ class AssistantService : Service(), RecognitionListener {
 
     private val filler = setOf(
         "باز", "واز", "وا", "کن", "رو", "را", "ما", "مو", "من", "برنامه", "اپ", "برام", "واسم",
-        "برای", "روشن", "برو", "تو", "توی", "داخل", "بخش", "لطفا", "و"
+        "برای", "روشن", "برو", "تو", "توی", "داخل", "بخش", "لطفا", "و", "سریع", "خیلی", "حالا",
+        "الان", "همین", "همون", "دیگه", "آقا", "داداش", "یه"
     )
 
     private fun distance(a: String, b: String): Int {
@@ -483,7 +507,10 @@ class AssistantService : Service(), RecognitionListener {
         if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED
         ) return answer("اول برنامه را باز کن و اجازه‌ی تماس و مخاطبین را بده")
-        val skip = setOf("با", "به", "تماس", "بگیر", "زنگ", "بزن", "برام", "واسم", "تلفن", "رو", "را", "لطفا", "یه", "من")
+        val skip = setOf(
+            "با", "به", "تماس", "بگیر", "بگیرید", "زنگ", "بزن", "بزنید", "برام", "واسم", "تلفن", "رو", "را",
+            "لطفا", "یه", "من", "آقا", "الان", "حالا", "سریع", "داداش"
+        )
         val said = t.split(" ").filter { it.isNotBlank() && it !in skip }.joinToString(" ")
         if (said.isBlank()) return launch(Intent(Intent.ACTION_DIAL), "تلفن")
         val contacts = ArrayList<Pair<String, String>>()
@@ -527,6 +554,10 @@ class AssistantService : Service(), RecognitionListener {
 
     private fun launch(intent: Intent, name: String) {
         val screen = ScreenService.instance
+        // Android silently blocks opening apps from the background without one of these
+        if (screen == null && !appVisible && !Settings.canDrawOverlays(this)) {
+            return answer("برای باز کردن، کنترل صفحه را از داخل برنامه روشن کن")
+        }
         val metrics = resources.displayMetrics
         screen?.show("$name", metrics.widthPixels * 0.6f, metrics.heightPixels * 0.4f)
         Handler(Looper.getMainLooper()).postDelayed({
