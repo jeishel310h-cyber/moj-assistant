@@ -137,7 +137,7 @@ class MainActivity : Activity() {
         chip("مغز") { brainDialog() }
         column.addView(chips)
         val version = text(13f, Color.parseColor("#9FE8FF"))
-        version.text = "Baby AI 0.12"
+        version.text = "Baby AI 0.13"
         column.addView(version)
 
         water = WaterView(this)
@@ -288,36 +288,86 @@ class MainActivity : Activity() {
     }
 
     private fun brainDialog() {
-        val dialog = AlertDialog.Builder(this).setTitle("مغز آفلاین")
+        val sheet = Sheet(this, "مغز آفلاین")
         if (!Brain.enoughRam(this)) {
-            dialog.setMessage("رم این گوشی کمتر از ۶ گیگ است و مغز روی آن اجرا نمی‌شود.")
-                .setPositiveButton("باشه", null).show()
-            return
+            sheet.text("رم این گوشی کمتر از ۶ گیگ است و مغز روی آن اجرا نمی‌شود.")
+            sheet.button("باشه")
+            return sheet.show()
         }
-        if (Brain.ready(this)) {
-            dialog.setMessage("مغز نصب است و بدون اینترنت کار می‌کند.").setPositiveButton("باشه", null).show()
-            return
-        }
-        val (state, percent) = Brain.download(this)
+        val state = Brain.download(this).state
         if (state == DownloadManager.STATUS_RUNNING || state == DownloadManager.STATUS_PENDING ||
             state == DownloadManager.STATUS_PAUSED
-        ) {
-            val waiting = if (state == DownloadManager.STATUS_PAUSED) " (منتظر اینترنت)" else ""
-            dialog.setMessage("در حال دانلود: $percent درصد$waiting")
-                .setPositiveButton("باشه", null)
-                .setNegativeButton("لغو دانلود") { _, _ -> Brain.cancelDownload(this) }
-                .show()
-            return
+        ) return downloadSheet(sheet)
+        val strong = Brain.strongRam(this)
+        val light = Brain.installed(this, Brain.Kind.LIGHT)
+        val big = strong && Brain.installed(this, Brain.Kind.STRONG)
+        if (state == DownloadManager.STATUS_FAILED) sheet.text("دانلود قبلی ناموفق بود.")
+        if (light || big) sheet.text("مغز نصب است (۱۰۰٪) و بدون اینترنت کار می‌کند.")
+        else sheet.text("یک بار دانلود می‌شود و بعدش بدون اینترنت کار می‌کند.")
+        if (strong && !big) sheet.button("دانلود مغز قوی (${Brain.Kind.STRONG.size} گیگ)") {
+            Brain.startDownload(this, Brain.Kind.STRONG)
+            brainDialog()
         }
-        val failed = if (state == DownloadManager.STATUS_FAILED) "دانلود قبلی ناموفق بود.\n\n" else ""
-        dialog.setMessage(failed + "یک بار حدود ۲٫۶ گیگ اینترنت مصرف می‌شود. بعدش بدون اینترنت کار می‌کند.")
-            .setPositiveButton("دانلود") { _, _ -> Brain.startDownload(this) }
-            .setNeutralButton("فایلش را دارم") { _, _ ->
-                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                startActivityForResult(pick, 3)
+        if (!light && !big) sheet.button("دانلود مغز سبک (${Brain.Kind.LIGHT.size} گیگ)") {
+            Brain.startDownload(this, Brain.Kind.LIGHT)
+            brainDialog()
+        }
+        if (!light && !big || strong && !big) sheet.button("فایلش را دارم", "#99101634") {
+            val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            startActivityForResult(pick, 3)
+        }
+        sheet.button("بستن", "#99101634")
+        sheet.show()
+    }
+
+    /** Shows how much of the brain has arrived and how long the rest will take. */
+    private fun downloadSheet(sheet: Sheet) {
+        val percent = sheet.text("۰٪", 26f)
+        val bar = sheet.bar()
+        val detail = sheet.text("")
+        val handler = android.os.Handler(mainLooper)
+        var lastBytes = -1L
+        var lastTime = 0L
+        var speed = 0.0
+        val tick = object : Runnable {
+            override fun run() {
+                val now = Brain.download(this@MainActivity)
+                val time = android.os.SystemClock.elapsedRealtime()
+                if (lastBytes >= 0 && time > lastTime) {
+                    val fresh = (now.done - lastBytes) * 1000.0 / (time - lastTime)
+                    speed = if (speed == 0.0) fresh else speed * 0.8 + fresh * 0.2
+                }
+                lastBytes = now.done
+                lastTime = time
+                if (now.state == DownloadManager.STATUS_SUCCESSFUL) {
+                    Brain.ready(this@MainActivity)
+                    bar.progress = 100
+                    percent.text = "۱۰۰٪"
+                    detail.text = "دانلود تمام شد"
+                    return
+                }
+                if (now.state == DownloadManager.STATUS_FAILED) {
+                    detail.text = "دانلود ناموفق بود"
+                    return
+                }
+                val part = if (now.total > 0) (now.done * 100 / now.total).toInt() else 0
+                bar.progress = part
+                percent.text = "$part٪"
+                val mb = 1_000_000
+                val left = if (now.total > 0) "${(now.total - now.done) / mb} مگابایت مانده (${100 - part}٪)" else "در حال شروع"
+                val time2 = if (now.state == DownloadManager.STATUS_PAUSED) "منتظر اینترنت"
+                else if (speed > 1000 && now.total > 0) {
+                    val minutes = ((now.total - now.done) / speed / 60).toInt() + 1
+                    if (minutes >= 60) "حدود ${minutes / 60} ساعت و ${minutes % 60} دقیقه دیگر" else "حدود $minutes دقیقه دیگر"
+                } else "در حال محاسبه‌ی زمان"
+                detail.text = "$left\n$time2"
+                handler.postDelayed(this, 1000)
             }
-            .setNegativeButton("بعداً", null)
-            .show()
+        }
+        sheet.button("ادامه در پس‌زمینه")
+        sheet.button("لغو دانلود", "#99A0233C") { Brain.cancelDownload(this) }
+        sheet.show { handler.removeCallbacks(tick) }
+        tick.run()
     }
 
     @Deprecated("Deprecated in Java")
@@ -332,16 +382,16 @@ class MainActivity : Activity() {
     }
 
     private fun screenDialog() {
+        val sheet = Sheet(this, "کنترل صفحه")
         if (ScreenService.instance != null) {
-            AlertDialog.Builder(this).setMessage("کنترل صفحه روشن است.").setPositiveButton("باشه", null).show()
-            return
+            sheet.text("کنترل صفحه روشن است.")
+            sheet.button("باشه")
+        } else {
+            sheet.text("در صفحه‌ی بعد: برنامه‌های دانلودشده، بعد Baby AI، بعد روشن.\n\nاگر خاکستری بود: تنظیمات برنامه‌ی Baby AI، سه نقطه، اجازه‌ی تنظیمات محدودشده.")
+            sheet.button("برو") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            sheet.button("لغو", "#99101634")
         }
-        AlertDialog.Builder(this)
-            .setTitle("کنترل صفحه")
-            .setMessage("در صفحه‌ی بعد: برنامه‌های دانلودشده، بعد Baby AI، بعد روشن.\n\nاگر خاکستری بود: تنظیمات برنامه‌ی Baby AI، سه نقطه، اجازه‌ی تنظیمات محدودشده.")
-            .setPositiveButton("برو") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            .setNegativeButton("لغو", null)
-            .show()
+        sheet.show()
     }
 
     // ---------- lifecycle: the camera works only while this screen is open ----------
