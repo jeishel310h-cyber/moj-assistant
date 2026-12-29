@@ -106,13 +106,13 @@ class MainActivity : Activity() {
         val root = FrameLayout(this)
         root.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.parseColor("#1A2560"), Color.parseColor("#05060F"))
+            intArrayOf(Color.parseColor("#3D52B8"), Color.parseColor("#151C48"))
         )
         camera = CameraPreview(this)
         camera.visibility = View.INVISIBLE
         root.addView(camera)
         val shade = View(this)
-        shade.setBackgroundColor(Color.parseColor("#40050614"))
+        shade.setBackgroundColor(Color.parseColor("#18101840"))
         root.addView(shade)
 
         val column = LinearLayout(this)
@@ -127,7 +127,7 @@ class MainActivity : Activity() {
         fun chip(label: String, action: () -> Unit) {
             val view = button(12f, action)
             view.text = label
-            view.background = solid("#801B2A6E", 18)
+            view.background = solid("#B33A54C8", 18)
             val params = LinearLayout.LayoutParams(dp(140), dp(38))
             params.marginStart = dp(6)
             params.marginEnd = dp(6)
@@ -137,7 +137,7 @@ class MainActivity : Activity() {
         chip("کلید هوش مصنوعی") { keyDialog() }
         column.addView(chips)
         val version = text(13f, Color.parseColor("#9FE8FF"))
-        version.text = "Baby AI 0.7"
+        version.text = "Baby AI 0.8"
         column.addView(version)
 
         water = WaterView(this)
@@ -148,8 +148,8 @@ class MainActivity : Activity() {
 
         you = text(15f)
         reply = text(15f)
-        you.background = solid("#CC3550C8", 18)
-        reply.background = solid("#B3141A38", 18)
+        you.background = solid("#E64F70F0", 18)
+        reply.background = solid("#D9323E78", 18)
         for (bubble in listOf(you, reply)) {
             bubble.setPadding(dp(20), dp(12), dp(20), dp(12))
             bubble.visibility = View.INVISIBLE
@@ -162,7 +162,7 @@ class MainActivity : Activity() {
 
         val panel = LinearLayout(this)
         panel.gravity = Gravity.CENTER
-        panel.background = solid("#99101634", 34)
+        panel.background = solid("#B32A3770", 34)
         panel.setPadding(dp(14), dp(10), dp(14), dp(10))
 
         sound = roundButton(R.drawable.ic_speaker) { AssistantService.instance?.toggleMute() }
@@ -216,13 +216,13 @@ class MainActivity : Activity() {
         power.background = if (on) circle("#FF6478", "#E01848", "#80FF8CA0", 5)
         else circle("#2FD6A0", "#0B7A6A", "#8070FFD0", 5)
         power.setPadding(dp(22), dp(22), dp(22), dp(22))
-        sound.background = if (muted) circle("#A8405A", "#6E2038", "#66FFFFFF", 1) else circle("#2A3C86", "#141E52", "#66A0C0FF", 1)
+        sound.background = if (muted) circle("#A8405A", "#6E2038", "#66FFFFFF", 1) else circle("#4C66D0", "#2C3C92", "#99C8DCFF", 1)
         sound.setPadding(dp(17), dp(17), dp(17), dp(17))
         status.text = service?.status ?: if (hasMic()) "Baby AI خاموش است" else "اجازه‌ی میکروفون را بده"
         show(you, service?.heard ?: "")
         show(reply, service?.said ?: "")
         water.active = service?.listening ?: false
-        eye.background = if (cameraMode == 0) circle("#2A3C86", "#141E52", "#66A0C0FF", 1)
+        eye.background = if (cameraMode == 0) circle("#4C66D0", "#2C3C92", "#99C8DCFF", 1)
         else circle("#12A0AC", "#0A6470", "#AA8CF4FF", 2)
         eye.setPadding(dp(17), dp(17), dp(17), dp(17))
     }
