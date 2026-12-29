@@ -19,61 +19,90 @@ import java.util.concurrent.Executors
  * The internet is used once, to download the model file.
  */
 object Brain {
-    private const val URL =
-        "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
-    private const val SMALLEST = 2_400_000_000L
+    /** The light brain fits phones with 6 or 8 GB of memory, the strong one 12 GB and more. */
+    enum class Kind(val file: String, val smallest: Long, val size: String, val url: String) {
+        LIGHT(
+            "brain.litertlm", 2_400_000_000L, "۲٫۶",
+            "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
+        ),
+        STRONG(
+            "brain-strong.litertlm", 2_700_000_000L, "۲٫۸",
+            "https://huggingface.co/litert-community/Qwen3.5-4B/resolve/main/Qwen3.5-4B_mixed_int4.litertlm"
+        )
+    }
+
+    class Progress(val state: Int, val done: Long, val total: Long)
 
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var engine: Engine? = null
+    private var loaded: Kind? = null
 
     @Volatile var busy = false
         private set
 
-    /** Phones sold as 6 GB report a little over 5 GB. */
-    fun enoughRam(context: Context): Boolean {
+    private fun memory(context: Context): Long {
         val info = ActivityManager.MemoryInfo()
         (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
-        return info.totalMem >= 5_000_000_000L
+        return info.totalMem
     }
 
+    /** Phones sold as 6 GB report a little over 5 GB. */
+    fun enoughRam(context: Context) = memory(context) >= 5_000_000_000L
+
+    fun strongRam(context: Context) = memory(context) >= 10_500_000_000L
+
     private fun folder(context: Context) = context.getExternalFilesDir(null) ?: context.filesDir
-    private fun model(context: Context) = File(folder(context), "brain.litertlm")
+    private fun model(context: Context, kind: Kind) = File(folder(context), kind.file)
     private fun part(context: Context) = File(folder(context), "brain.download")
     private fun prefs(context: Context) = context.getSharedPreferences("brain", Context.MODE_PRIVATE)
     private fun manager(context: Context) = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
 
-    fun ready(context: Context): Boolean {
-        if (model(context).length() >= SMALLEST) return true
-        val (state, _) = download(context)
-        if (state == DownloadManager.STATUS_SUCCESSFUL && part(context).length() >= SMALLEST) {
-            return part(context).renameTo(model(context))
-        }
-        return false
+    fun downloading(context: Context): Kind =
+        if (prefs(context).getString("kind", null) == Kind.STRONG.name) Kind.STRONG else Kind.LIGHT
+
+    fun installed(context: Context, kind: Kind): Boolean {
+        finishDownload(context)
+        return model(context, kind).length() >= kind.smallest
     }
 
-    /** The state of the download and how far it is, in percent. */
-    fun download(context: Context): Pair<Int, Int> {
+    private fun best(context: Context): Kind? = when {
+        strongRam(context) && installed(context, Kind.STRONG) -> Kind.STRONG
+        installed(context, Kind.LIGHT) -> Kind.LIGHT
+        else -> null
+    }
+
+    fun ready(context: Context) = best(context) != null
+
+    private fun finishDownload(context: Context) {
+        val kind = downloading(context)
+        if (download(context).state == DownloadManager.STATUS_SUCCESSFUL && part(context).length() >= kind.smallest) {
+            part(context).renameTo(model(context, kind))
+        }
+    }
+
+    fun download(context: Context): Progress {
         val id = prefs(context).getLong("id", -1)
-        if (id < 0) return 0 to 0
+        if (id < 0) return Progress(0, 0, 0)
         manager(context).query(DownloadManager.Query().setFilterById(id))?.use { c ->
             if (c.moveToFirst()) {
-                val state = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                val done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-                val all = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                return state to if (all > 0) (done * 100 / all).toInt() else 0
+                return Progress(
+                    c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                    c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
+                    c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                )
             }
         }
-        return 0 to 0
+        return Progress(0, 0, 0)
     }
 
-    fun startDownload(context: Context) {
+    fun startDownload(context: Context, kind: Kind) {
         cancelDownload(context)
-        val request = DownloadManager.Request(Uri.parse(URL))
+        val request = DownloadManager.Request(Uri.parse(kind.url))
             .setTitle("مغز Baby AI")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(context, null, "brain.download")
-        prefs(context).edit().putLong("id", manager(context).enqueue(request)).apply()
+        prefs(context).edit().putString("kind", kind.name).putLong("id", manager(context).enqueue(request)).apply()
     }
 
     fun cancelDownload(context: Context) {
@@ -92,7 +121,9 @@ object Brain {
                 app.contentResolver.openInputStream(from)!!.use { input ->
                     temp.outputStream().use { input.copyTo(it, 1 shl 20) }
                 }
-                if (temp.length() >= SMALLEST) temp.renameTo(model(app)) else {
+                val kind = if (temp.length() >= Kind.STRONG.smallest) Kind.STRONG else Kind.LIGHT
+                val fits = temp.length() >= kind.smallest && (kind == Kind.LIGHT || strongRam(app))
+                if (fits) temp.renameTo(model(app, kind)) else {
                     temp.delete()
                     false
                 }
@@ -111,15 +142,22 @@ object Brain {
             var answer: String? = null
             var problem: String? = null
             try {
+                val kind = best(app) ?: throw IllegalStateException("مغز دانلود نشده")
+                // the strong model needs a fresh engine for every question
+                if (engine != null && (loaded != kind || kind == Kind.STRONG)) {
+                    engine?.close()
+                    engine = null
+                }
                 val running = engine ?: Engine(
                     EngineConfig(
-                        modelPath = model(app).absolutePath,
+                        modelPath = model(app, kind).absolutePath,
                         backend = Backend.CPU(),
                         cacheDir = app.cacheDir.absolutePath
                     )
                 ).also {
                     it.initialize()
                     engine = it
+                    loaded = kind
                 }
                 running.createConversation(ConversationConfig(systemInstruction = Contents.of(system))).use {
                     answer = it.sendMessage(words).toString().trim()
