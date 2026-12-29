@@ -79,7 +79,8 @@ class Agent(
                 done.clear()
                 turns = 0
                 say("باشه، انجامش می‌دهم")
-                next()
+                step = Step.WORKING
+                handler.postDelayed({ next() }, 2500)
             }
         }
     }
@@ -201,6 +202,6 @@ class Agent(
 
     private fun later(what: String) {
         done.add(what)
-        handler.postDelayed({ next() }, 1800)
+        handler.postDelayed({ next() }, 2500)
     }
 }
