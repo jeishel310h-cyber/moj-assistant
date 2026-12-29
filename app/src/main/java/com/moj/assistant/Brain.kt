@@ -19,14 +19,14 @@ import java.util.concurrent.Executors
  * The internet is used once, to download the model file.
  */
 object Brain {
-    /** The light brain fits phones with 6 or 8 GB of memory, the strong one 12 GB and more. */
-    enum class Kind(val file: String, val smallest: Long, val size: String, val url: String) {
+    /** The light brain fits phones with 6 GB of memory or more, the strong one 8 GB or more. */
+    enum class Kind(val title: String, val file: String, val smallest: Long, val size: String, val url: String) {
         LIGHT(
-            "brain.litertlm", 2_400_000_000L, "۲٫۶",
+            "مینی", "brain.litertlm", 2_400_000_000L, "۲٫۶",
             "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
         ),
         STRONG(
-            "brain-strong.litertlm", 2_700_000_000L, "۲٫۸",
+            "فلش ۱", "brain-strong.litertlm", 2_700_000_000L, "۲٫۸",
             "https://huggingface.co/litert-community/Qwen3.5-4B/resolve/main/Qwen3.5-4B_mixed_int4.litertlm"
         )
     }
@@ -50,7 +50,7 @@ object Brain {
     /** Phones sold as 6 GB report a little over 5 GB. */
     fun enoughRam(context: Context) = memory(context) >= 5_000_000_000L
 
-    fun strongRam(context: Context) = memory(context) >= 10_500_000_000L
+    fun strongRam(context: Context) = memory(context) >= 7_000_000_000L
 
     private fun folder(context: Context) = context.getExternalFilesDir(null) ?: context.filesDir
     private fun model(context: Context, kind: Kind) = File(folder(context), kind.file)
@@ -66,18 +66,21 @@ object Brain {
         return model(context, kind).length() >= kind.smallest
     }
 
-    private fun best(context: Context): Kind? = when {
-        strongRam(context) && installed(context, Kind.STRONG) -> Kind.STRONG
-        installed(context, Kind.LIGHT) -> Kind.LIGHT
-        else -> null
+    /** The brain that answers: the chosen one, otherwise whichever is there. */
+    fun best(context: Context): Kind? {
+        val chosen = prefs(context).getString("use", null)
+        val order = if (chosen == Kind.STRONG.name) listOf(Kind.STRONG, Kind.LIGHT) else listOf(Kind.LIGHT, Kind.STRONG)
+        return order.firstOrNull { (it == Kind.LIGHT || strongRam(context)) && installed(context, it) }
     }
+
+    fun choose(context: Context, kind: Kind) = prefs(context).edit().putString("use", kind.name).apply()
 
     fun ready(context: Context) = best(context) != null
 
     private fun finishDownload(context: Context) {
         val kind = downloading(context)
         if (download(context).state == DownloadManager.STATUS_SUCCESSFUL && part(context).length() >= kind.smallest) {
-            part(context).renameTo(model(context, kind))
+            if (part(context).renameTo(model(context, kind))) choose(context, kind)
         }
     }
 
@@ -123,7 +126,7 @@ object Brain {
                 }
                 val kind = if (temp.length() >= Kind.STRONG.smallest) Kind.STRONG else Kind.LIGHT
                 val fits = temp.length() >= kind.smallest && (kind == Kind.LIGHT || strongRam(app))
-                if (fits) temp.renameTo(model(app, kind)) else {
+                if (fits) temp.renameTo(model(app, kind)).also { if (it) choose(app, kind) } else {
                     temp.delete()
                     false
                 }
