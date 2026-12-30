@@ -137,7 +137,7 @@ class MainActivity : Activity() {
         chip("مغز") { brainDialog() }
         column.addView(chips)
         val version = text(13f, Color.parseColor("#9FE8FF"))
-        version.text = "Baby AI 0.14"
+        version.text = "Baby AI 0.15"
         column.addView(version)
 
         water = WaterView(this)
@@ -351,15 +351,20 @@ class MainActivity : Activity() {
                     return
                 }
                 if (now.state == DownloadManager.STATUS_FAILED) {
-                    detail.text = "دانلود ناموفق بود"
+                    detail.text = "دانلود ناموفق بود (کد خطا ${now.reason})"
                     return
                 }
                 val part = if (now.total > 0) (now.done * 100 / now.total).toInt() else 0
                 bar.progress = part
                 percent.text = "$part٪"
                 val mb = 1_000_000
-                val left = if (now.total > 0) "${(now.total - now.done) / mb} مگابایت مانده (${100 - part}٪)" else "در حال شروع"
-                val time2 = if (now.state == DownloadManager.STATUS_PAUSED) "منتظر اینترنت"
+                val left = if (now.total > 0) "${now.done / mb} از ${now.total / mb} مگابایت" else "هنوز چیزی از سرور نیامده"
+                val time2 = if (now.state == DownloadManager.STATUS_PAUSED) when (now.reason) {
+                    DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "گوشی منتظر وای‌فای است"
+                    DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "منتظر اینترنت"
+                    DownloadManager.PAUSED_WAITING_TO_RETRY -> "سرور جواب نداد، دوباره تلاش می‌کند"
+                    else -> "متوقف شده (کد ${now.reason})"
+                }
                 else if (speed > 1000 && now.total > 0) {
                     val minutes = ((now.total - now.done) / speed / 60).toInt() + 1
                     if (minutes >= 60) "حدود ${minutes / 60} ساعت و ${minutes % 60} دقیقه دیگر" else "حدود $minutes دقیقه دیگر"
