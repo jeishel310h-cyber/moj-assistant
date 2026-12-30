@@ -22,16 +22,16 @@ object Brain {
     /** The light brain fits phones with 6 GB of memory or more, the strong one 8 GB or more. */
     enum class Kind(val title: String, val file: String, val smallest: Long, val size: String, val url: String) {
         LIGHT(
-            "مینی", "brain.litertlm", 2_400_000_000L, "۲٫۶",
+            "Mini", "brain.litertlm", 2_400_000_000L, "۲٫۶",
             "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
         ),
         STRONG(
-            "فلش ۱", "brain-strong.litertlm", 2_700_000_000L, "۲٫۸",
+            "Flash", "brain-strong.litertlm", 2_700_000_000L, "۲٫۸",
             "https://huggingface.co/litert-community/Qwen3.5-4B/resolve/main/Qwen3.5-4B_mixed_int4.litertlm"
         )
     }
 
-    class Progress(val state: Int, val done: Long, val total: Long)
+    class Progress(val state: Int, val done: Long, val total: Long, val reason: Int = 0)
 
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -92,7 +92,8 @@ object Brain {
                 return Progress(
                     c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
                     c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
-                    c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),
+                    c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
                 )
             }
         }
