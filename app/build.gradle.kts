@@ -11,8 +11,8 @@ android {
         applicationId = "com.moj.assistant"
         minSdk = 29
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.11"
+        versionCode = 15
+        versionName = "0.15"
         ndk { abiFilters += "arm64-v8a" }
     }
 
