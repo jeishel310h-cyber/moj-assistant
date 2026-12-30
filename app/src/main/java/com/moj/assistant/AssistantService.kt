@@ -189,6 +189,7 @@ class AssistantService : Service(), RecognitionListener {
     // ---------- side tab ----------
 
     fun updateTab() {
+        ScreenService.instance?.stay(on)
         val wanted = !appVisible && on && Settings.canDrawOverlays(this)
         val manager = getSystemService(WINDOW_SERVICE) as WindowManager
         if (!wanted) {
@@ -419,6 +420,8 @@ class AssistantService : Service(), RecognitionListener {
             }
             word("پایین") || has("بعدی") -> screen { it.scroll(true) }
             word("بالا") || has("قبلی") -> screen { it.scroll(false) }
+            word("چپ") -> screen { it.swipe(true) }
+            word("راست") -> screen { it.swipe(false) }
             word("برگرد") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }
             has("صفحه اصلی", "برو خونه", "بیا بیرون", "برو بیرون", "خارج شو") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
             has("برنامه های اخیر") -> screen { it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) }
@@ -428,9 +431,12 @@ class AssistantService : Service(), RecognitionListener {
             has("لایک", "پسند") -> screen { s ->
                 if (!s.tap("لایک", "like", "پسندیدن", "پسند", "لایک")) answer("دکمه لایک پیدا نشد")
             }
-            has("بزن روی", "کلیک کن روی") || (t.startsWith("روی ") && t.endsWith(" بزن")) -> screen { s ->
-                val name = t.replace("بزن روی", "").replace("کلیک کن روی", "").removePrefix("روی ").removeSuffix(" بزن").trim()
-                if (!s.tap(name, name)) answer("$name را روی صفحه پیدا نکردم")
+            !has("زنگ") && (has("بزن روی", "کلیک کن") ||
+                word("بزن") && word("روی", "رو", "را")) -> screen { s ->
+                val drop = setOf("بزن", "روی", "رو", "را", "کلیک", "کن", "دکمه", "گزینه", "اون", "آن", "حالا", "خب")
+                val name = tokens.filter { it !in drop }.joinToString(" ")
+                if (name.isBlank()) answer("بگو روی چی بزنم")
+                else if (!s.tapLike(name)) answer("$name را روی صفحه پیدا نکردم")
             }
             has("قطع کن", "قطعش کن", "تماس رو قطع") -> hangUp()
             has("تماس بگیر", "زنگ بزن", "تماس بگیرید", "زنگ بزنید") -> call(t)
@@ -725,6 +731,7 @@ class AssistantService : Service(), RecognitionListener {
     }
 
     override fun onDestroy() {
+        ScreenService.instance?.stay(false)
         destroyed = true
         telegram.cancel()
         agent.cancel()
