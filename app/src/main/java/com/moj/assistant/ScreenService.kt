@@ -25,7 +25,17 @@ class ScreenService : AccessibilityService() {
 
     private var pointer: PointerView? = null
     private val handler = Handler(Looper.getMainLooper())
-    private val hide = Runnable { removePointer() }
+    private var staying = false
+    private val hide = Runnable { if (staying) pointer?.rest() else removePointer() }
+
+    /** Keeps the airplane on the screen for as long as the assistant is on. */
+    fun stay(on: Boolean) {
+        if (staying == on) return
+        staying = on
+        handler.removeCallbacks(hide)
+        if (!on) return removePointer()
+        overlay().rest()
+    }
 
     override fun onServiceConnected() {
         instance = this
@@ -42,20 +52,21 @@ class ScreenService : AccessibilityService() {
 
     // ---------- pointer overlay ----------
 
+    private fun overlay(): PointerView = pointer ?: PointerView(this).also {
+        val params = WindowManager.LayoutParams(
+            -1, -1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        params.alpha = 0.8f
+        (getSystemService(WINDOW_SERVICE) as WindowManager).addView(it, params)
+        pointer = it
+    }
+
     fun show(caption: String, x: Float = -1f, y: Float = -1f) {
-        val manager = getSystemService(WINDOW_SERVICE) as WindowManager
         handler.removeCallbacks(hide)
-        val view = pointer ?: PointerView(this).also {
-            val params = WindowManager.LayoutParams(
-                -1, -1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT
-            )
-            params.alpha = 0.8f
-            manager.addView(it, params)
-            pointer = it
-        }
+        val view = overlay()
         view.caption = caption
         view.targetX = x
         view.targetY = y
@@ -132,6 +143,29 @@ class ScreenService : AccessibilityService() {
         return false
     }
 
+    /** Like [tap], but forgives a letter that the speech recognition added or changed. */
+    fun tapLike(said: String): Boolean {
+        val forms = listOf(said, said.removeSuffix("ی"), said.removeSuffix("و"), said.removeSuffix("ه")).distinct()
+            .filter { it.length > 1 }
+        if (tap(said, *forms.toTypedArray())) return true
+        if (said.length < 4) return false
+        val match = nodes().firstOrNull { node ->
+            label(node).split(" ").any { it.length >= 4 && close(it, said) }
+        } ?: return false
+        press(match, said)
+        return true
+    }
+
+    /** True when the two words differ by one letter at most. */
+    private fun close(a: String, b: String): Boolean {
+        if (kotlin.math.abs(a.length - b.length) > 1) return false
+        var start = 0
+        while (start < a.length && start < b.length && a[start] == b[start]) start++
+        var end = 0
+        while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] == b[b.length - 1 - end]) end++
+        return a.length - start - end <= 1 && b.length - start - end <= 1
+    }
+
     fun type(text: String): Boolean {
         val all = nodes()
         val field = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
@@ -174,5 +208,14 @@ class ScreenService : AccessibilityService() {
         val from = if (down) h * 0.75f else h * 0.3f
         val to = if (down) h * 0.3f else h * 0.75f
         stroke(w / 2, from, w / 2, to, 280)
+    }
+
+    /** The finger moves to the said side. */
+    fun swipe(left: Boolean) {
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val h = resources.displayMetrics.heightPixels.toFloat()
+        show(if (left) "چپ" else "راست")
+        val from = if (left) w * 0.85f else w * 0.15f
+        stroke(from, h / 2, w - from, h / 2, 250)
     }
 }
