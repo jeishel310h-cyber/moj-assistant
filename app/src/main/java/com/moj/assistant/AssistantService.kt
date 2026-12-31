@@ -403,6 +403,12 @@ class AssistantService : Service(), RecognitionListener {
         } catch (e: RuntimeException) {
         }
 
+        val numbers = ScreenService.instance?.takeIf { it.hasNumbers }
+        val chosen = if (numbers != null) spokenNumber(tokens) else null
+        if (numbers != null && chosen != null) {
+            if (!numbers.pressNumber(chosen)) answer("این شماره روی صفحه نیست")
+            return
+        }
         if (agent.hear(t)) return
         if (telegram.hear(t) { telegramApp() }) return
         // a job inside an app, as opposed to only opening it
@@ -417,6 +423,9 @@ class AssistantService : Service(), RecognitionListener {
             has("نصب") && has("تازه", "جدید", "آخر", "چی ", "چه ") -> answer(newestApps())
             t == "بفرست" || t == "ارسال کن" || t == "ارسال" -> screen { s ->
                 if (s.tap("ارسال", "send", "ارسال", "فرستادن")) answer("فرستادم") else answer("دکمه ارسال پیدا نشد")
+            }
+            has("شماره") && !has("گیر", "تماس", "زنگ") -> screen { s ->
+                if (s.number() == 0) answer("چیزی برای زدن پیدا نکردم") else answer("شماره را بگو")
             }
             word("پایین") || has("بعدی") -> screen { it.scroll(true) }
             word("بالا") || has("قبلی") -> screen { it.scroll(false) }
@@ -436,7 +445,7 @@ class AssistantService : Service(), RecognitionListener {
                 val drop = setOf("بزن", "روی", "رو", "را", "کلیک", "کن", "دکمه", "گزینه", "اون", "آن", "حالا", "خب")
                 val name = tokens.filter { it !in drop }.joinToString(" ")
                 if (name.isBlank()) answer("بگو روی چی بزنم")
-                else if (!s.tapLike(name)) answer("$name را روی صفحه پیدا نکردم")
+                else s.find(name) { answer("$name را پیدا نکردم. بگو شماره‌ها") }
             }
             has("قطع کن", "قطعش کن", "تماس رو قطع") -> hangUp()
             has("تماس بگیر", "زنگ بزن", "تماس بگیرید", "زنگ بزنید") -> call(t)
@@ -503,6 +512,43 @@ class AssistantService : Service(), RecognitionListener {
         return (apps.firstOrNull { it.first == "org.telegram.messenger" }
             ?: apps.firstOrNull { it.first.startsWith("org.telegram") }
             ?: apps.firstOrNull { it.second == "telegram" || it.second == "تلگرام" })?.first
+    }
+
+    /** "سه", "بزن بیست و یک" or "۵" as a number; null when the words are something else. */
+    private fun spokenNumber(tokens: List<String>): Int? {
+        val skip = setOf("بزن", "روی", "رو", "را", "شماره", "عدد", "و", "کلیک", "کن")
+        val rest = tokens.filter { it.isNotBlank() && it !in skip }
+        if (rest.isEmpty()) return null
+        var sum = 0
+        for (word in rest) {
+            val digits = word.map { if (it in '۰'..'۹') '0' + (it - '۰') else it }.joinToString("")
+            sum += digits.toIntOrNull() ?: when (word) {
+                "یک", "یه" -> 1
+                "دو" -> 2
+                "سه" -> 3
+                "چهار", "چار" -> 4
+                "پنج" -> 5
+                "شش", "شیش" -> 6
+                "هفت" -> 7
+                "هشت" -> 8
+                "نه" -> 9
+                "ده" -> 10
+                "یازده" -> 11
+                "دوازده" -> 12
+                "سیزده" -> 13
+                "چهارده" -> 14
+                "پانزده", "پونزده" -> 15
+                "شانزده", "شونزده" -> 16
+                "هفده", "هیفده" -> 17
+                "هجده", "هیجده" -> 18
+                "نوزده" -> 19
+                "بیست" -> 20
+                "سی" -> 30
+                "چهل" -> 40
+                else -> return null
+            }
+        }
+        return sum
     }
 
     private fun screen(action: (ScreenService) -> Unit) {
