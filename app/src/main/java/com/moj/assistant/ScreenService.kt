@@ -74,6 +74,56 @@ class ScreenService : AccessibilityService() {
         handler.postDelayed(hide, 1800)
     }
 
+    // ---------- numbers ----------
+
+    private var numbered: List<AccessibilityNodeInfo> = emptyList()
+    private val forget = Runnable {
+        numbered = emptyList()
+        pointer?.numbers = emptyList()
+        if (staying) pointer?.invalidate() else removePointer()
+    }
+
+    val hasNumbers get() = numbered.isNotEmpty()
+
+    /** Writes a number on everything that can be pressed, for buttons with no name. */
+    fun number(): Int {
+        val places = ArrayList<Rect>()
+        val found = ArrayList<AccessibilityNodeInfo>()
+        val screen = resources.displayMetrics.widthPixels
+        for (node in nodes()) {
+            if (!node.isClickable && !node.isEditable) continue
+            val box = Rect()
+            node.getBoundsInScreen(box)
+            if (box.width() <= 0 || box.height() <= 0) continue
+            // a whole list or page behind the buttons is not a button
+            if (box.width() >= screen && box.height() > screen) continue
+            if (places.any { kotlin.math.abs(it.left - box.left) < 20 && kotlin.math.abs(it.top - box.top) < 20 }) continue
+            places.add(box)
+            found.add(node)
+            if (found.size == 40) break
+        }
+        clearNumbers()
+        handler.removeCallbacks(hide)
+        numbered = found
+        overlay().numbers = places
+        overlay().rest()
+        handler.postDelayed(forget, 40_000)
+        return found.size
+    }
+
+    private fun clearNumbers() {
+        handler.removeCallbacks(forget)
+        numbered = emptyList()
+        pointer?.numbers = emptyList()
+    }
+
+    fun pressNumber(number: Int): Boolean {
+        val node = numbered.getOrNull(number - 1) ?: return false
+        node.refresh()
+        press(node, "")
+        return true
+    }
+
     private fun removePointer() {
         pointer?.let { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) }
         pointer = null
@@ -98,6 +148,7 @@ class ScreenService : AccessibilityService() {
     private fun press(node: AccessibilityNodeInfo, caption: String) {
         val box = Rect()
         node.getBoundsInScreen(box)
+        clearNumbers()
         show(caption, box.exactCenterX(), box.exactCenterY())
         handler.postDelayed({
             var target: AccessibilityNodeInfo? = node
@@ -112,6 +163,7 @@ class ScreenService : AccessibilityService() {
     fun click(node: AccessibilityNodeInfo) {
         val box = Rect()
         node.getBoundsInScreen(box)
+        clearNumbers()
         show("", box.exactCenterX(), box.exactCenterY())
         handler.postDelayed({
             var target: AccessibilityNodeInfo? = node
@@ -154,6 +206,14 @@ class ScreenService : AccessibilityService() {
         } ?: return false
         press(match, said)
         return true
+    }
+
+    /** Looks further down the page when the thing is not on the screen yet. */
+    fun find(said: String, turns: Int = 3, missing: () -> Unit) {
+        if (tapLike(said)) return
+        if (turns == 0) return missing()
+        scroll(true)
+        handler.postDelayed({ find(said, turns - 1, missing) }, 1100)
     }
 
     /** True when the two words differ by one letter at most. */
@@ -204,6 +264,7 @@ class ScreenService : AccessibilityService() {
     fun scroll(down: Boolean) {
         val w = resources.displayMetrics.widthPixels.toFloat()
         val h = resources.displayMetrics.heightPixels.toFloat()
+        clearNumbers()
         show(if (down) "پایین" else "بالا")
         val from = if (down) h * 0.75f else h * 0.3f
         val to = if (down) h * 0.3f else h * 0.75f
@@ -214,6 +275,7 @@ class ScreenService : AccessibilityService() {
     fun swipe(left: Boolean) {
         val w = resources.displayMetrics.widthPixels.toFloat()
         val h = resources.displayMetrics.heightPixels.toFloat()
+        clearNumbers()
         show(if (left) "چپ" else "راست")
         val from = if (left) w * 0.85f else w * 0.15f
         stroke(from, h / 2, w - from, h / 2, 250)
