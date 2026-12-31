@@ -133,11 +133,11 @@ class MainActivity : Activity() {
             params.marginEnd = dp(6)
             chips.addView(view, params)
         }
-        chip("کنترل صفحه") { screenDialog() }
+        chip("دسترسی‌ها") { screenDialog() }
         chip("مغز") { brainDialog() }
         column.addView(chips)
         val version = text(13f, Color.parseColor("#9FE8FF"))
-        version.text = "Baby AI 0.15"
+        version.text = "Baby AI 0.16"
         column.addView(version)
 
         water = WaterView(this)
@@ -307,10 +307,7 @@ class MainActivity : Activity() {
             if (kind == Brain.Kind.STRONG && !Brain.strongRam(this)) continue
             if (!Brain.installed(this, kind)) {
                 missing = true
-                sheet.button("دانلود ${kind.title} (${kind.size} گیگ)") {
-                    Brain.startDownload(this, kind)
-                    brainDialog()
-                }
+                sheet.button("دانلود ${kind.title} (${kind.size} گیگ)") { sourceDialog(kind) }
             } else if (kind != active) sheet.button("استفاده از ${kind.title}") {
                 Brain.choose(this, kind)
                 brainDialog()
@@ -322,6 +319,37 @@ class MainActivity : Activity() {
         }
         sheet.button("بستن", "#99101634")
         sheet.show()
+    }
+
+    /** The same model is offered by two sites; one of them may not open on a given network. */
+    private fun sourceDialog(kind: Brain.Kind) {
+        val sheet = Sheet(this, "دانلود ${kind.title}")
+        sheet.text("اگر یکی راه نیفتاد، دیگری را امتحان کن.")
+        sheet.button("سایت اول (ModelScope)") {
+            Brain.startDownload(this, kind, true)
+            brainDialog()
+        }
+        sheet.button("سایت دوم (Hugging Face)") {
+            Brain.startDownload(this, kind, false)
+            brainDialog()
+        }
+        sheet.button("دانلود با مرورگر") {
+            Toast.makeText(this, "بعد از دانلود، دکمه‌ی «فایلش را دارم» را بزن", Toast.LENGTH_LONG).show()
+            open(Intent(Intent.ACTION_VIEW, Uri.parse(kind.mirror)))
+        }
+        sheet.button("بستن", "#99101634")
+        sheet.show()
+    }
+
+    /** Opens the first of these screens that this phone has. */
+    private fun open(vararg screens: Intent) {
+        for (screen in screens) {
+            try {
+                return startActivity(screen)
+            } catch (e: Exception) {
+            }
+        }
+        Toast.makeText(this, "این صفحه روی این گوشی باز نشد", Toast.LENGTH_LONG).show()
     }
 
     /** Shows how much of the brain has arrived and how long the rest will take. */
@@ -391,15 +419,33 @@ class MainActivity : Activity() {
     }
 
     private fun screenDialog() {
-        val sheet = Sheet(this, "کنترل صفحه")
-        if (ScreenService.instance != null) {
-            sheet.text("کنترل صفحه روشن است.")
-            sheet.button("باشه")
-        } else {
-            sheet.text("در صفحه‌ی بعد: برنامه‌های دانلودشده، بعد Baby AI، بعد روشن.\n\nاگر خاکستری بود: تنظیمات برنامه‌ی Baby AI، سه نقطه، اجازه‌ی تنظیمات محدودشده.")
-            sheet.button("برو") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            sheet.button("لغو", "#99101634")
+        val sheet = Sheet(this, "دسترسی‌ها")
+        val control = ScreenService.instance != null
+        val over = Settings.canDrawOverlays(this)
+        sheet.text("${if (control) "✅" else "❌"} کنترل صفحه (خواندن و لمس همه‌ی برنامه‌ها)")
+        sheet.text("${if (over) "✅" else "❌"} نمایش روی برنامه‌های دیگر")
+        val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        if (!control) sheet.button("روشن کردن کنترل صفحه") { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        if (!over) sheet.button("اجازه‌ی نمایش روی برنامه‌ها") {
+            open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")), details)
         }
+        // Xiaomi keeps these two apart from Android's own permissions and they cannot be checked
+        if (android.os.Build.MANUFACTURER.equals("Xiaomi", true)) {
+            sheet.button("شیائومی: باز کردن برنامه از پس‌زمینه") {
+                val editor = Intent("miui.intent.action.APP_PERM_EDITOR")
+                    .setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+                    .putExtra("extra_pkgname", packageName)
+                open(editor, details)
+            }
+            sheet.button("شیائومی: اجرای خودکار") {
+                val auto = Intent().setClassName(
+                    "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"
+                )
+                open(auto, details)
+            }
+        }
+        sheet.button("میکروفون، مخاطبین، تماس و باتری") { open(details) }
+        sheet.button("بستن", "#99101634")
         sheet.show()
     }
 
