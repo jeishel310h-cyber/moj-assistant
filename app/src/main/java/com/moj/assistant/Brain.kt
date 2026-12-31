@@ -20,14 +20,16 @@ import java.util.concurrent.Executors
  */
 object Brain {
     /** The light brain fits phones with 6 GB of memory or more, the strong one 8 GB or more. */
-    enum class Kind(val title: String, val file: String, val smallest: Long, val size: String, val url: String) {
+    enum class Kind(val title: String, val file: String, val smallest: Long, val size: String, val url: String, val mirror: String) {
         LIGHT(
             "Mini", "brain.litertlm", 2_400_000_000L, "۲٫۶",
-            "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
+            "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
+            "https://modelscope.cn/models/litert-community/gemma-4-E2B-it-litert-lm/resolve/master/gemma-4-E2B-it.litertlm"
         ),
         STRONG(
             "Flash", "brain-strong.litertlm", 2_700_000_000L, "۲٫۸",
-            "https://huggingface.co/litert-community/Qwen3.5-4B/resolve/main/Qwen3.5-4B_mixed_int4.litertlm"
+            "https://huggingface.co/litert-community/Qwen3.5-4B/resolve/main/Qwen3.5-4B_mixed_int4.litertlm",
+            "https://modelscope.cn/models/litert-community/Qwen3.5-4B/resolve/master/Qwen3.5-4B_mixed_int4.litertlm"
         )
     }
 
@@ -100,9 +102,10 @@ object Brain {
         return Progress(0, 0, 0)
     }
 
-    fun startDownload(context: Context, kind: Kind) {
+    fun startDownload(context: Context, kind: Kind, mirror: Boolean) {
         cancelDownload(context)
-        val request = DownloadManager.Request(Uri.parse(kind.url))
+        val request = DownloadManager.Request(Uri.parse(if (mirror) kind.mirror else kind.url))
+            .setAllowedOverMetered(true)
             .setTitle("مغز Baby AI")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(context, null, "brain.download")
